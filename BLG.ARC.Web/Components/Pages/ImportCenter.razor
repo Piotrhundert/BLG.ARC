@@ -1,0 +1,20 @@
+@page "/import-center"
+<PageTitle>Centrum importu | BLG ARC</PageTitle>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">DANE VENDOR / IMPORT</div><h1>Centrum importu</h1><p>Zarządzanie raportami pobieranymi z Amazon Vendor.</p></div><a class="arc-button arc-button-outline" href="arc-settings">Ustawienia</a></div>
+<div class="arc-notice"><strong>Moduł w przygotowaniu</strong><span>Na tym etapie nie odczytujemy plików i nie zapisujemy danych. Obsługa folderów i import zostaną dodane w kolejnych paczkach.</span></div>
+<div class="arc-report-grid">
+    @foreach (var report in Reports)
+    {
+        <section class="arc-panel"><div class="arc-eyebrow">RAPORT VENDOR</div><h2>@report.Name</h2><p>@report.Description</p><div class="arc-divider"></div><small>Planowane formaty</small><p class="arc-formats">XLSX · XLS · CSV</p><span class="arc-pill">Nie skonfigurowano</span></section>
+    }
+</div>
+<section class="arc-panel arc-section"><h2>Kompletność zestawu raportów</h2><p>Docelowo 27 raportów – po 3 dla każdego rynku. Obecnie brak połączenia z importerem.</p>
+    <div class="table-responsive"><table class="arc-table"><thead><tr><th>Rynek</th><th>Return_Items</th><th>Return_Summary</th><th>ShipmentsSummary</th></tr></thead><tbody>
+    @foreach (var market in Markets) { <tr><th scope="row">@market</th><td>—</td><td>—</td><td>—</td></tr> }
+    </tbody></table></div>
+</section>
+<section class="arc-panel arc-section"><h2>Historia importów</h2><div class="arc-empty">Historia będzie dostępna po wdrożeniu trwałego zapisu danych.</div></section>
+@code {
+    private static readonly (string Name, string Description)[] Reports = [("Return_Items", "Szczegółowe pozycje produktowe i ceny jednostkowe."), ("Return_Summary", "Podstawowe źródło deklarowanych ilości."), ("ShipmentsSummary", "Dane dotyczące przesyłek i logistyki.")];
+    private static readonly string[] Markets = ["DE", "FR", "BE", "SE", "NL", "PL", "UK", "ES", "IT"];
+}

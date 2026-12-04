@@ -1,7 +1,30 @@
-﻿@page "/"
-
-<PageTitle>Home</PageTitle>
-
-<h1>Hello, world!</h1>
-
-Welcome to your new app.
+@page "/"
+<PageTitle>Dashboard | BLG ARC</PageTitle>
+<div class="arc-page-heading">
+    <div><div class="arc-eyebrow">AMAZON VENDOR / DASHBOARD</div><h1>Dashboard operacyjny</h1><p>Centralne miejsce obsługi zwrotów Amazon Vendor.</p></div>
+    <a class="arc-button" href="import-center">Przejdź do importu <span aria-hidden="true">→</span></a>
+</div>
+<div class="arc-notice"><strong>Pierwsze wydanie deweloperskie</strong><span>Interfejs jest gotowy do dalszej rozbudowy. Statystyki pojawią się po podłączeniu importera i bazy danych.</span></div>
+<div class="arc-kpi-grid">
+    @foreach (var label in Metrics)
+    {
+        <section class="arc-panel arc-kpi"><span>@label</span><strong>—</strong><small>Brak źródła danych</small></section>
+    }
+</div>
+<div class="arc-two-grid">
+    <section class="arc-panel"><h2>Źródła danych</h2><p>Trzy raporty Amazon Vendor</p>
+        @foreach (var report in Reports)
+        {
+            <div class="arc-source-row"><div><strong>@report</strong><small>Excel / CSV</small></div><span class="arc-pill">Nie podłączono</span></div>
+        }
+        <a class="arc-text-link" href="import-center">Otwórz centrum importu →</a>
+    </section>
+    <section class="arc-panel"><h2>Rynki objęte projektem</h2><p>9 rynków Amazon Vendor</p><div class="arc-markets">
+        @foreach (var market in Markets) { <span>@market</span> }
+        </div><div class="arc-divider"></div><h2>Najbliższy etap</h2><p>Konfiguracja trzech katalogów źródłowych poza repozytorium Git.</p><a class="arc-text-link" href="arc-settings">Ustawienia projektu →</a></section>
+</div>
+@code {
+    private static readonly string[] Metrics = ["Nowe VRET", "Nowe pozycje produktowe", "Do akceptacji", "Niedostarczone po 14 dniach"];
+    private static readonly string[] Reports = ["Return_Items", "Return_Summary", "ShipmentsSummary"];
+    private static readonly string[] Markets = ["DE", "FR", "BE", "SE", "NL", "PL", "UK", "ES", "IT"];
+}
