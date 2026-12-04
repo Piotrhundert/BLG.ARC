@@ -1,10 +1,51 @@
 @page "/arc-settings"
+@using BLG.ARC.Web.Services
+@inject ImportFolderService Folders
 <PageTitle>Ustawienia | BLG ARC</PageTitle>
 <div class="arc-page-heading"><div><div class="arc-eyebrow">SYSTEM / KONFIGURACJA</div><h1>Ustawienia</h1><p>Lokalna konfiguracja środowiska ARC.</p></div></div>
-<section class="arc-panel"><h2>Foldery importu</h2><p>Przykładowy układ. Lokalizacja zostanie skonfigurowana w następnym etapie, poza katalogiem kodu.</p>
-    <div class="arc-path">%LOCALAPPDATA%\BLG.ARC\Import\Return_Items</div>
-    <div class="arc-path">%LOCALAPPDATA%\BLG.ARC\Import\Return_Summary</div>
-    <div class="arc-path">%LOCALAPPDATA%\BLG.ARC\Import\ShipmentsSummary</div>
-    <div class="arc-divider"></div><span class="arc-pill">Konfiguracja nieaktywna</span>
+<section class="arc-panel">
+    <h2>Foldery importu</h2>
+    <p>Wybierz jeden katalog główny. ARC utworzy w nim trzy oddzielne podfoldery raportów. Wybierz lokalny dysk poza projektem Git i folderami synchronizowanymi z chmurą.</p>
+    <label class="arc-field-label" for="import-root">Katalog główny importu</label>
+    <input id="import-root" class="arc-input" type="text" @bind="Root" @bind:event="oninput" spellcheck="false" />
+    <p class="arc-help">Domyślnie: @Folders.DefaultRoot</p>
+    <div class="arc-actions">
+        <button type="button" class="arc-button" @onclick="Save">Zapisz i utwórz foldery</button>
+        <button type="button" class="arc-button arc-button-outline" @onclick="UseDefault">Użyj domyślnej ścieżki</button>
+        <button type="button" class="arc-button arc-button-outline" @onclick="Reload">Sprawdź zapisane ustawienia</button>
+    </div>
+    @if (Error is not null) { <div class="arc-feedback arc-feedback-error" role="alert">@Error</div> }
+    @if (Success is not null) { <div class="arc-feedback arc-feedback-success" role="status">@Success</div> }
+    <div class="arc-divider"></div>
+    @if (Snapshot is not null)
+    {
+        <p><strong>@(Snapshot.IsSaved ? "Zapisana konfiguracja" : "Domyślna propozycja – jeszcze niezapisana")</strong></p>
+        @foreach (var folder in Snapshot.Folders)
+        {
+            <div class="arc-source-row"><div><strong>@folder.Name</strong><small>@folder.Status · @(folder.FileCount?.ToString() ?? "—") plików</small></div></div>
+            <div class="arc-path">@folder.Path</div>
+            @if (folder.Message is not null) { <p class="arc-error-text">@folder.Message</p> }
+        }
+    }
 </section>
-<section class="arc-panel arc-section"><h2>Informacje o środowisku</h2><dl class="arc-info"><dt>Wersja interfejsu</dt><dd>0.1.0</dd><dt>Technologia</dt><dd>.NET 10 / Blazor Interactive Server</dd><dt>Baza danych</dt><dd>SQLite – planowana</dd><dt>Tryb</dt><dd>Prototyp lokalny, bez logowania</dd></dl><p>Nie używaj rzeczywistych danych firmowych ani kont Vendor bez zatwierdzenia zasad przez BLG.</p></section>
+<section class="arc-panel arc-section"><h2>Informacje o środowisku</h2><dl class="arc-info"><dt>Wersja</dt><dd>0.2.0</dd><dt>Technologia</dt><dd>.NET 10 / Blazor Interactive Server</dd><dt>Baza danych</dt><dd>SQLite – planowana</dd><dt>Tryb</dt><dd>Prototyp lokalny, bez logowania</dd></dl><p>Nie używaj rzeczywistych danych firmowych ani kont Vendor bez zatwierdzenia zasad przez BLG.</p></section>
+@code {
+    private string Root = "";
+    private ImportFolderSnapshot? Snapshot;
+    private string? Error;
+    private string? Success;
+    protected override void OnInitialized() => Reload();
+    private void UseDefault() { Root = Folders.DefaultRoot; Error = null; Success = null; }
+    private void Reload()
+    {
+        Error = null; Success = null; Snapshot = null;
+        try { Snapshot = Folders.Read(); Root = Snapshot.Root; }
+        catch (Exception ex) { Root = Folders.DefaultRoot; Error = $"Nie można odczytać ustawień: {ex.Message}"; }
+    }
+    private void Save()
+    {
+        Error = null; Success = null;
+        try { Snapshot = Folders.SaveAndCreate(Root); Root = Snapshot.Root; Success = "Zapisano ustawienia lokalne. Foldery są gotowe do sprawdzenia w Centrum importu."; }
+        catch (Exception ex) { Error = $"Nie udało się zapisać ustawień: {ex.Message}"; }
+    }
+}

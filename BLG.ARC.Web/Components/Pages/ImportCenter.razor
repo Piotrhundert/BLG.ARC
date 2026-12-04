@@ -1,20 +1,42 @@
 @page "/import-center"
+@using BLG.ARC.Web.Services
+@inject ImportFolderService Folders
 <PageTitle>Centrum importu | BLG ARC</PageTitle>
-<div class="arc-page-heading"><div><div class="arc-eyebrow">DANE VENDOR / IMPORT</div><h1>Centrum importu</h1><p>Zarządzanie raportami pobieranymi z Amazon Vendor.</p></div><a class="arc-button arc-button-outline" href="arc-settings">Ustawienia</a></div>
-<div class="arc-notice"><strong>Moduł w przygotowaniu</strong><span>Na tym etapie nie odczytujemy plików i nie zapisujemy danych. Obsługa folderów i import zostaną dodane w kolejnych paczkach.</span></div>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">DANE VENDOR / IMPORT</div><h1>Centrum importu</h1><p>Zarządzanie raportami pobieranymi z Amazon Vendor.</p></div><div class="arc-actions"><button type="button" class="arc-button" @onclick="Refresh">Sprawdź foldery</button><a class="arc-button arc-button-outline" href="arc-settings">Ustawienia</a></div></div>
+<div class="arc-notice"><strong>Konfiguracja źródeł danych</strong><span>Liczymy dostępne pliki XLSX, XLS i CSV w folderach głównych raportów. Nie odczytujemy jeszcze ich zawartości ani nie potwierdzamy rynku, poprawności lub unikalności raportów.</span></div>
+@if (Error is not null) { <div class="arc-feedback arc-feedback-error" role="alert">@Error</div> }
+@if (Snapshot is not null)
+{
+    <p class="arc-help">@(Snapshot.IsSaved ? "Zapisana konfiguracja" : "Ścieżka domyślna – zapisz w Ustawieniach") · Ostatnie sprawdzenie: @Snapshot.CheckedAt.ToString("dd.MM.yyyy HH:mm:ss")</p>
+}
 <div class="arc-report-grid">
-    @foreach (var report in Reports)
+    @foreach (var report in ImportFolderService.Reports)
     {
-        <section class="arc-panel"><div class="arc-eyebrow">RAPORT VENDOR</div><h2>@report.Name</h2><p>@report.Description</p><div class="arc-divider"></div><small>Planowane formaty</small><p class="arc-formats">XLSX · XLS · CSV</p><span class="arc-pill">Nie skonfigurowano</span></section>
+        var folder = Snapshot?.Folders.FirstOrDefault(x => x.Name == report.Name);
+        <section class="arc-panel">
+            <div class="arc-eyebrow">RAPORT VENDOR</div><h2>@report.Name</h2><p>@report.Description</p>
+            <div class="arc-divider"></div><small>Dostępne pliki</small><p class="arc-file-count">@(folder?.FileCount?.ToString() ?? "—")</p>
+            <span class="arc-pill">@(folder?.Status ?? "Nie sprawdzono")</span>
+            @if (folder is not null) { <div class="arc-path">@folder.Path</div> }
+            @if (folder?.Message is not null) { <p class="arc-error-text">@folder.Message</p> }
+        </section>
     }
 </div>
-<section class="arc-panel arc-section"><h2>Kompletność zestawu raportów</h2><p>Docelowo 27 raportów – po 3 dla każdego rynku. Obecnie brak połączenia z importerem.</p>
+<section class="arc-panel arc-section"><h2>Kompletność zestawu raportów</h2><p>Docelowo 27 raportów – po 3 dla każdego rynku. Rozpoznawanie rynków zostanie wdrożone po analizie plików. Sama liczba plików nie potwierdza kompletności.</p>
     <div class="table-responsive"><table class="arc-table"><thead><tr><th>Rynek</th><th>Return_Items</th><th>Return_Summary</th><th>ShipmentsSummary</th></tr></thead><tbody>
     @foreach (var market in Markets) { <tr><th scope="row">@market</th><td>—</td><td>—</td><td>—</td></tr> }
     </tbody></table></div>
 </section>
 <section class="arc-panel arc-section"><h2>Historia importów</h2><div class="arc-empty">Historia będzie dostępna po wdrożeniu trwałego zapisu danych.</div></section>
 @code {
-    private static readonly (string Name, string Description)[] Reports = [("Return_Items", "Szczegółowe pozycje produktowe i ceny jednostkowe."), ("Return_Summary", "Podstawowe źródło deklarowanych ilości."), ("ShipmentsSummary", "Dane dotyczące przesyłek i logistyki.")];
     private static readonly string[] Markets = ["DE", "FR", "BE", "SE", "NL", "PL", "UK", "ES", "IT"];
+    private ImportFolderSnapshot? Snapshot;
+    private string? Error;
+    protected override void OnInitialized() => Refresh();
+    private void Refresh()
+    {
+        Error = null; Snapshot = null;
+        try { Snapshot = Folders.Read(); }
+        catch (Exception ex) { Error = $"Nie można sprawdzić folderów: {ex.Message}"; }
+    }
 }
