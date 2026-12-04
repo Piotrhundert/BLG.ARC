@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <PackageReference Include="ExcelDataReader" Version="3.8.0" />
   </ItemGroup>
 
 </Project>

@@ -81,12 +81,21 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
         return new ArcDbContext(options);
     }
 
-    private string GetConnectionString()
+    internal string GetConnectionString()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(local)) throw new InvalidOperationException("Brak lokalnego katalogu danych użytkownika.");
         var path = Path.GetFullPath(DatabasePath);
         var directory = Path.GetDirectoryName(path)!;
+        ValidateStorageDirectory(directory);
+        foreach (var target in new[] { path, path + "-journal", path + "-wal", path + "-shm" }) RejectLinks(target);
+        Directory.CreateDirectory(directory);
+        return new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, ForeignKeys = true, Pooling = false, DefaultTimeout = 5 }.ToString();
+    }
+
+    internal void ValidateStorageDirectory(string directory)
+    {
+        directory = Path.GetFullPath(directory);
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var repository = Path.GetFullPath(_contentRoot);
         for (DirectoryInfo? dir = new(_contentRoot); dir is not null; dir = dir.Parent)
@@ -97,12 +106,10 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
         static string Prefix(string p) => Path.EndsInDirectorySeparator(p) ? p : p + Path.DirectorySeparatorChar;
         if (string.Equals(directory, repository, comparison) || directory.StartsWith(Prefix(repository), comparison) || repository.StartsWith(Prefix(directory), comparison))
             throw new InvalidOperationException("Baza nie może znajdować się w repozytorium ani obejmować jego katalogu.");
-        foreach (var target in new[] { path, path + "-journal", path + "-wal", path + "-shm" }) RejectLinks(target);
-        Directory.CreateDirectory(directory);
-        return new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, ForeignKeys = true, Pooling = false, DefaultTimeout = 5 }.ToString();
+        RejectLinks(directory);
     }
 
-    private static void RejectLinks(string path)
+    internal static void RejectLinks(string path)
     {
         for (string? current = Path.GetFullPath(path); current is not null; current = Path.GetDirectoryName(current))
         {

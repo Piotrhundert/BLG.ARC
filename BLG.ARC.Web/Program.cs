@@ -8,6 +8,8 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddSingleton<ImportFolderService>();
 builder.Services.AddSingleton<ArcDatabaseService>();
+builder.Services.AddSingleton<ReturnItemsImporter>();
+System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();
 
