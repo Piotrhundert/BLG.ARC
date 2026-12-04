@@ -27,7 +27,8 @@
     @foreach (var market in Markets) { <tr><th scope="row">@market</th><td>—</td><td>—</td><td>—</td></tr> }
     </tbody></table></div>
 </section>
-<section class="arc-panel arc-section"><h2>Historia importów</h2><div class="arc-empty">Historia będzie dostępna po wdrożeniu trwałego zapisu danych.</div></section>
+<section class="arc-panel arc-section"><h2>Historia importów</h2><div class="arc-empty">Baza jest przygotowana do zapisu historii. Importer raportów nie jest jeszcze aktywny.</div></section>
+<DatabasePanel />
 @code {
     private static readonly string[] Markets = ["DE", "FR", "BE", "SE", "NL", "PL", "UK", "ES", "IT"];
     private ImportFolderSnapshot? Snapshot;

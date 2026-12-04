@@ -7,6 +7,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddSingleton<ImportFolderService>();
+builder.Services.AddSingleton<ArcDatabaseService>();
 
 var app = builder.Build();
 

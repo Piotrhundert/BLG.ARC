@@ -1,0 +1,126 @@
+using BLG.ARC.Web.Persistence;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace BLG.ARC.Web.Services;
+
+public sealed record DatabaseStatus(string Path, bool IsReady, int? SchemaVersion,
+    long? ImportCount, long? SuccessfulImports, long? RawRowCount,
+    DateTimeOffset CheckedAt, string? Integrity, string? Error);
+
+// Single-process local prototype; each DB operation uses its own short-lived connection/context.
+public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<ArcDatabaseService> logger)
+{
+    private readonly object _gate = new();
+    private readonly string _contentRoot = environment.ContentRootPath;
+    public string DatabasePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BLG.ARC", "Data", "arc.sqlite3");
+
+    public DatabaseStatus Read(bool verifyIntegrity = false)
+    {
+        lock (_gate)
+        {
+            var path = DatabasePath;
+            int? version = null;
+            try
+            {
+                var connectionString = GetConnectionString();
+                using var connection = new SqliteConnection(connectionString);
+                connection.Open();
+                version = ReadVersion(connection);
+                if (version == 0)
+                {
+                    using var tx = connection.BeginTransaction();
+                    version = ReadVersion(connection, tx);
+                    if (version == 0)
+                    {
+                        using var check = connection.CreateCommand();
+                        check.Transaction = tx;
+                        check.CommandText = "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%';";
+                        if (Convert.ToInt64(check.ExecuteScalar()) != 0)
+                            throw new InvalidOperationException("Baza bez wersji zawiera obiekty. ARC nie zmieni nieznanego schematu.");
+                        using var create = connection.CreateCommand();
+                        create.Transaction = tx;
+                        create.CommandText = ArcSchema.CreateVersion1;
+                        create.ExecuteNonQuery();
+                        version = ReadVersion(connection, tx);
+                    }
+                    tx.Commit();
+                }
+                if (version != ArcSchema.Version)
+                    throw new InvalidOperationException($"Nieobsługiwana wersja schematu: {version}. Oczekiwano {ArcSchema.Version}. Nie zmieniono danych.");
+
+                string? integrity = null;
+                if (verifyIntegrity)
+                {
+                    using var check = connection.CreateCommand();
+                    check.CommandText = "PRAGMA quick_check;";
+                    using var reader = check.ExecuteReader();
+                    var results = new List<string>();
+                    while (reader.Read()) results.Add(reader.GetString(0));
+                    if (results.Count != 1 || results[0] != "ok")
+                        throw new InvalidOperationException("Kontrola integralności SQLite wykryła problem. Nie importuj danych.");
+                    integrity = "OK (quick_check)";
+                }
+                using var db = CreateContext(connectionString);
+                var attempts = db.ImportRuns.LongCount();
+                var imported = db.ImportRuns.LongCount(x => x.Status == "Imported");
+                var rows = db.RawReportRows.LongCount();
+                return new(path, true, version, attempts, imported, rows, DateTimeOffset.Now, integrity, null);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "ARC database check failed.");
+                return new(path, false, version, null, null, null, DateTimeOffset.Now, null, ex.Message);
+            }
+        }
+    }
+
+    private static ArcDbContext CreateContext(string connectionString)
+    {
+        var options = new DbContextOptionsBuilder<ArcDbContext>().UseSqlite(connectionString).Options;
+        return new ArcDbContext(options);
+    }
+
+    private string GetConnectionString()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(local)) throw new InvalidOperationException("Brak lokalnego katalogu danych użytkownika.");
+        var path = Path.GetFullPath(DatabasePath);
+        var directory = Path.GetDirectoryName(path)!;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var repository = Path.GetFullPath(_contentRoot);
+        for (DirectoryInfo? dir = new(_contentRoot); dir is not null; dir = dir.Parent)
+        {
+            if (Directory.Exists(Path.Combine(dir.FullName, ".git")) || File.Exists(Path.Combine(dir.FullName, ".git")) || File.Exists(Path.Combine(dir.FullName, "BLG.ARC.slnx")) || File.Exists(Path.Combine(dir.FullName, "BLG.ARC.sln")))
+            { repository = dir.FullName; break; }
+        }
+        static string Prefix(string p) => Path.EndsInDirectorySeparator(p) ? p : p + Path.DirectorySeparatorChar;
+        if (string.Equals(directory, repository, comparison) || directory.StartsWith(Prefix(repository), comparison) || repository.StartsWith(Prefix(directory), comparison))
+            throw new InvalidOperationException("Baza nie może znajdować się w repozytorium ani obejmować jego katalogu.");
+        foreach (var target in new[] { path, path + "-journal", path + "-wal", path + "-shm" }) RejectLinks(target);
+        Directory.CreateDirectory(directory);
+        return new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, ForeignKeys = true, Pooling = false, DefaultTimeout = 5 }.ToString();
+    }
+
+    private static void RejectLinks(string path)
+    {
+        for (string? current = Path.GetFullPath(path); current is not null; current = Path.GetDirectoryName(current))
+        {
+            try
+            {
+                if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidOperationException("Baza nie może używać dowiązań ani przekierowanych katalogów.");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    private static int ReadVersion(SqliteConnection connection, SqliteTransaction? tx = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "PRAGMA user_version;";
+        return Convert.ToInt32(command.ExecuteScalar());
+    }
+}

@@ -1,0 +1,30 @@
+@using BLG.ARC.Web.Services
+@inject ArcDatabaseService Database
+<section class="arc-panel arc-section">
+    <div class="arc-page-heading" style="margin-bottom: 12px">
+        <div><h2>Lokalna baza danych SQLite</h2><p>Trwały zapis poza projektem Git.</p></div>
+        <button type="button" class="arc-button arc-button-outline" @onclick="Check">Sprawdź bazę</button>
+    </div>
+    @if (Status is not null)
+    {
+        <div class="arc-feedback @(Status.IsReady ? "arc-feedback-success" : "arc-feedback-error")" role="status">
+            @(Status.IsReady ? "Baza gotowa" : "Baza niedostępna")
+            @if (Status.Integrity is not null) { <span> · Integralność: @Status.Integrity</span> }
+            @if (Status.Error is not null) { <div>@Status.Error</div> }
+        </div>
+        <div class="arc-path">@Status.Path</div>
+        <dl class="arc-info">
+            <dt>Wersja schematu</dt><dd>@(Status.SchemaVersion?.ToString() ?? "—")</dd>
+            <dt>Próby importu</dt><dd>@(Status.ImportCount?.ToString() ?? "—")</dd>
+            <dt>Udane importy</dt><dd>@(Status.SuccessfulImports?.ToString() ?? "—")</dd>
+            <dt>Surowe wiersze</dt><dd>@(Status.RawRowCount?.ToString() ?? "—")</dd>
+            <dt>Ostatnie sprawdzenie</dt><dd>@Status.CheckedAt.ToString("dd.MM.yyyy HH:mm:ss")</dd>
+        </dl>
+    }
+    <p class="arc-help">Baza nie jest jeszcze zasilana raportami. Liczniki dotyczą zapisanych prób importu i wierszy, nie zwrotów ani sztuk produktów.</p>
+</section>
+@code {
+    private DatabaseStatus? Status;
+    protected override void OnInitialized() => Status = Database.Read();
+    private void Check() => Status = Database.Read(verifyIntegrity: true);
+}
