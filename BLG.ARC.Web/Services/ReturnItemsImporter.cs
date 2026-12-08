@@ -10,10 +10,14 @@ namespace BLG.ARC.Web.Services;
 public sealed record ImportResult(long Id, string FileName, string Status, long? Rows, string? Message, string? CompletedUtc);
 public sealed record RawRowPreview(string Sheet, long Row, string Json);
 
-// ARC-004: manual, loss-aware raw ingestion; no business mappings or quantity aggregation.
-public sealed class ReturnItemsImporter(ImportFolderService folders, ArcDatabaseService database, ILogger<ReturnItemsImporter> logger)
+// ARC-005: shared manual, loss-aware raw ingestion; no business mappings or quantity aggregation.
+public sealed class VendorReportImporter(ImportFolderService folders, ArcDatabaseService database, ILogger<VendorReportImporter> logger)
 {
-    private const string ReportType = "Return_Items";
+    public static bool Supports(string reportType) => reportType is "Return_Items" or "Return_Summary";
+    private static void RequireReportType(string reportType)
+    {
+        if (!Supports(reportType)) throw new ArgumentException("Nieobsługiwany typ raportu.", nameof(reportType));
+    }
     private const long MaxFileBytes = 100L * 1024 * 1024;
     private const long MaxRows = 250_000;
     private const int MaxColumns = 512;
@@ -21,23 +25,24 @@ public sealed class ReturnItemsImporter(ImportFolderService folders, ArcDatabase
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase) { ".xlsx", ".xls", ".csv" };
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public async Task<IReadOnlyList<ImportResult>> ImportAsync()
+    public async Task<IReadOnlyList<ImportResult>> ImportAsync(string reportType)
     {
+        RequireReportType(reportType);
         if (!await _gate.WaitAsync(0)) throw new InvalidOperationException("Import już trwa.");
-        try { return await Task.Run(ImportAll); }
+        try { return await Task.Run(() => ImportAll(reportType)); }
         finally { _gate.Release(); }
     }
 
-    private IReadOnlyList<ImportResult> ImportAll()
+    private IReadOnlyList<ImportResult> ImportAll(string reportType)
     {
         var snapshot = folders.Read();
         if (!snapshot.IsSaved) throw new InvalidOperationException("Najpierw zapisz foldery w Ustawieniach.");
-        var folder = snapshot.Folders.Single(x => x.Name == ReportType);
-        if (folder.Status != "Dostępny") throw new InvalidOperationException("Folder Return_Items jest niedostępny.");
+        var folder = snapshot.Folders.Single(x => x.Name == reportType);
+        if (folder.Status != "Dostępny") throw new InvalidOperationException($"Folder {reportType} jest niedostępny.");
         ArcDatabaseService.RejectLinks(folder.Path);
         var dbStatus = database.Read(verifyIntegrity: true);
         if (!dbStatus.IsReady) throw new InvalidOperationException($"Baza niedostępna: {dbStatus.Error}");
-        var archiveRoot = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(database.DatabasePath)!)!, "Archive", ReportType);
+        var archiveRoot = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(database.DatabasePath)!)!, "Archive", reportType);
         database.ValidateStorageDirectory(archiveRoot);
         Directory.CreateDirectory(archiveRoot);
         var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint };
@@ -48,11 +53,11 @@ public sealed class ReturnItemsImporter(ImportFolderService folders, ArcDatabase
         connection.Open();
         RequireSchema(connection);
         var results = new List<ImportResult>();
-        foreach (var file in files) results.Add(ImportOne(connection, file, archiveRoot));
+        foreach (var file in files) results.Add(ImportOne(connection, file, archiveRoot, reportType));
         return results;
     }
 
-    private ImportResult ImportOne(SqliteConnection connection, string file, string archiveRoot)
+    private ImportResult ImportOne(SqliteConnection connection, string file, string archiveRoot, string reportType)
     {
         var name = Path.GetFileName(file);
         var started = UtcNow();
@@ -89,24 +94,24 @@ public sealed class ReturnItemsImporter(ImportFolderService folders, ArcDatabase
             var extension = Path.GetExtension(file).ToLowerInvariant();
             var archivedName = sha + extension;
             var archivedPath = Path.Combine(archiveRoot, archivedName);
-            var relativePath = ReportType + "/" + archivedName; // relative to %LOCALAPPDATA%/BLG.ARC/Archive
+            var relativePath = reportType + "/" + archivedName; // relative to %LOCALAPPDATA%/BLG.ARC/Archive
             using var transaction = connection.BeginTransaction();
             using (var duplicate = connection.CreateCommand())
             {
                 duplicate.Transaction = transaction;
                 duplicate.CommandText = "SELECT EXISTS(SELECT 1 FROM ImportRuns WHERE ReportType=$type AND Sha256=$sha AND Status='Imported');";
-                duplicate.Parameters.AddWithValue("$type", ReportType);
+                duplicate.Parameters.AddWithValue("$type", reportType);
                 duplicate.Parameters.AddWithValue("$sha", sha);
                 if (Convert.ToInt64(duplicate.ExecuteScalar()) == 1)
                 {
                     var done = UtcNow();
                     var message = "Identyczna zawartość została już zaimportowana.";
-                    var skippedId = InsertRun(connection, transaction, name, sha, size, started, "Skipped", done, message);
+                    var skippedId = InsertRun(connection, transaction, reportType, name, sha, size, started, "Skipped", done, message);
                     transaction.Commit();
                     return new(skippedId, name, "Skipped", null, message, done);
                 }
             }
-            var id = InsertRun(connection, transaction, name, sha, size, started, "Pending", null, null);
+            var id = InsertRun(connection, transaction, reportType, name, sha, size, started, "Pending", null, null);
             var count = ReadRows(connection, transaction, id, temp, extension);
             if (count == 0) throw new InvalidDataException("Brak niepustych wierszy w pliku.");
             ArcDatabaseService.RejectLinks(archivedPath);
@@ -132,11 +137,11 @@ public sealed class ReturnItemsImporter(ImportFolderService folders, ArcDatabase
         catch (Exception ex)
         {
             // Disposing the transaction rolls back every raw row on failure.
-            logger.LogWarning("Import Return_Items failed: {ErrorType}", ex.GetType().Name);
+            logger.LogWarning("Import {ReportType} failed: {ErrorType}", reportType, ex.GetType().Name);
             var completed = UtcNow();
             var message = ex.Message.Length > 800 ? ex.Message[..800] : ex.Message;
             using var failed = connection.BeginTransaction();
-            var id = InsertRun(connection, failed, name, sha, size, started, "Failed", completed, message);
+            var id = InsertRun(connection, failed, reportType, name, sha, size, started, "Failed", completed, message);
             failed.Commit();
             return new(id, name, "Failed", null, message, completed);
         }
@@ -218,12 +223,12 @@ public sealed class ReturnItemsImporter(ImportFolderService folders, ArcDatabase
         _ => new("other", Convert.ToString(value, CultureInfo.InvariantCulture) ?? "", format)
     };
 
-    private static long InsertRun(SqliteConnection connection, SqliteTransaction transaction, string name, string? sha, long? size, string started, string status, string? completed, string? message)
+    private static long InsertRun(SqliteConnection connection, SqliteTransaction transaction, string reportType, string name, string? sha, long? size, string started, string status, string? completed, string? message)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "INSERT INTO ImportRuns(ReportType,FileName,Sha256,FileSizeBytes,StartedUtc,CompletedUtc,Status,ErrorMessage) VALUES($type,$name,$sha,$size,$start,$done,$status,$message);";
-        command.Parameters.AddWithValue("$type", ReportType);
+        command.Parameters.AddWithValue("$type", reportType);
         command.Parameters.AddWithValue("$name", name);
         command.Parameters.AddWithValue("$sha", (object?)sha ?? DBNull.Value);
         command.Parameters.AddWithValue("$size", (object?)size ?? DBNull.Value);
@@ -237,25 +242,27 @@ public sealed class ReturnItemsImporter(ImportFolderService folders, ArcDatabase
         return Convert.ToInt64(command.ExecuteScalar());
     }
 
-    public IReadOnlyList<ImportResult> ReadHistory()
+    public IReadOnlyList<ImportResult> ReadHistory(string reportType)
     {
+        RequireReportType(reportType);
         using var connection = OpenChecked();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT Id,FileName,Status,RowCount,ErrorMessage,CompletedUtc FROM ImportRuns WHERE ReportType=$type ORDER BY Id DESC LIMIT 30;";
-        command.Parameters.AddWithValue("$type", ReportType);
+        command.Parameters.AddWithValue("$type", reportType);
         using var reader = command.ExecuteReader();
         var results = new List<ImportResult>();
         while (reader.Read()) results.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetInt64(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5)));
         return results;
     }
 
-    public IReadOnlyList<RawRowPreview> ReadPreview(long id)
+    public IReadOnlyList<RawRowPreview> ReadPreview(string reportType, long id)
     {
+        RequireReportType(reportType);
         using var connection = OpenChecked();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT r.SheetName,r.RowNumber,r.CellsJson FROM RawReportRows r JOIN ImportRuns i ON i.Id=r.ImportRunId WHERE i.Id=$id AND i.ReportType=$type AND i.Status='Imported' ORDER BY r.SheetIndex,r.RowNumber LIMIT 10;";
         command.Parameters.AddWithValue("$id", id);
-        command.Parameters.AddWithValue("$type", ReportType);
+        command.Parameters.AddWithValue("$type", reportType);
         using var reader = command.ExecuteReader();
         var results = new List<RawRowPreview>();
         while (reader.Read())

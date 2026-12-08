@@ -1,10 +1,10 @@
 @page "/import-center"
 @using BLG.ARC.Web.Services
 @inject ImportFolderService Folders
-@inject ReturnItemsImporter Importer
+@inject VendorReportImporter Importer
 <PageTitle>Centrum importu | BLG ARC</PageTitle>
 <div class="arc-page-heading"><div><div class="arc-eyebrow">DANE VENDOR / IMPORT</div><h1>Centrum importu</h1><p>Zarządzanie raportami pobieranymi z Amazon Vendor.</p></div><div class="arc-actions"><button type="button" class="arc-button" disabled="@Busy" @onclick="Refresh">Sprawdź foldery</button><a class="arc-button arc-button-outline" href="arc-settings">Ustawienia</a></div></div>
-<div class="arc-notice"><strong>Import Return_Items – tryb ręczny</strong><span>Importujemy surowe wiersze z folderu Return_Items (XLSX, XLS, CSV). Pozostałe źródła są tylko sprawdzane. Nazwa folderu określa typ raportu; rozpoznawanie nagłówków i rynków zostanie dodane później.</span></div>
+<div class="arc-notice"><strong>Import Return_Items i Return_Summary – tryb ręczny</strong><span>Importujemy surowe wiersze z osobnych folderów Return_Items i Return_Summary (XLSX, XLS, CSV). ShipmentsSummary jest tylko sprawdzany. Nie łączymy ani nie sumujemy danych z raportów. Nazwa folderu określa typ raportu; rozpoznawanie nagłówków i rynków zostanie dodane później.</span></div>
 @if (Error is not null) { <div class="arc-feedback arc-feedback-error" role="alert">@Error</div> }
 @if (Summary is not null) { <div class="arc-feedback @(HadFailures ? "arc-feedback-error" : "arc-feedback-success")" role="status">@Summary</div> }
 @if (Snapshot is not null)
@@ -21,10 +21,10 @@
             <span class="arc-pill">@(folder?.Status ?? "Nie sprawdzono")</span>
             @if (folder is not null) { <div class="arc-path">@folder.Path</div> }
             @if (folder?.Message is not null) { <p class="arc-error-text">@folder.Message</p> }
-            @if (report.Name == "Return_Items")
+            @if (VendorReportImporter.Supports(report.Name))
             {
                 <div class="arc-divider"></div>
-                <button type="button" class="arc-button" disabled="@(Busy || Snapshot?.IsSaved != true || folder?.Status != "Dostępny")" @onclick="RunImport">@(Busy ? "Trwa import…" : "Importuj Return_Items")</button>
+                <button type="button" class="arc-button" disabled="@(Busy || Snapshot?.IsSaved != true || folder?.Status != "Dostępny")" @onclick="() => RunImport(report.Name)">@(Busy ? "Trwa import…" : $"Importuj {report.Name}")</button>
                 <p class="arc-help">Najpierw zakończ pobieranie plików i zamknij je w Excelu. Oryginały nie zostaną zmienione.</p>
             }
             else { <p class="arc-help">Importer planowany w następnej aktualizacji.</p> }
@@ -37,7 +37,13 @@
     </tbody></table></div>
 </section>
 <section class="arc-panel arc-section">
-    <h2>Historia importów Return_Items</h2><p>Ostatnie 30 prób, także błędy i pominięte duplikaty. Wiersze obejmują nagłówki, nie są liczbą zwrotów.</p>
+    <h2>Historia importów · @HistoryReportType</h2><p>Ostatnie 30 prób dla wybranego typu, także błędy i pominięte duplikaty. Wiersze obejmują nagłówki, nie są liczbą zwrotów.</p>
+    <div class="arc-actions" style="margin-bottom: 14px" aria-label="Wybór typu raportu">
+        @foreach (var report in ImportFolderService.Reports.Where(x => VendorReportImporter.Supports(x.Name)))
+        {
+            <button type="button" class="@(HistoryReportType == report.Name ? "arc-button" : "arc-button arc-button-outline")" aria-pressed="@(HistoryReportType == report.Name ? "true" : "false")" disabled="@Busy" @onclick="() => SelectHistory(report.Name)">@report.Name</button>
+        }
+    </div>
     @if (History.Count == 0) { <div class="arc-empty">Brak zapisanych prób importu.</div> }
     else
     {
@@ -53,7 +59,7 @@
     }
     @if (PreviewId is not null)
     {
-        <div class="arc-divider"></div><h2>Surowe dane · import #@PreviewId</h2><p>Pierwsze 10 zapisanych wierszy. JSON zachowuje kolejność kolumn, typy, wartości i formaty komórek.</p>
+        <div class="arc-divider"></div><h2>Surowe dane · @HistoryReportType · import #@PreviewId</h2><p>Pierwsze 10 zapisanych wierszy. JSON zachowuje kolejność kolumn, typy, wartości i formaty komórek.</p>
         @foreach (var row in Preview)
         {
             <strong>@row.Sheet · wiersz @row.Row</strong><pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto">@row.Json</pre>
@@ -68,24 +74,26 @@
     private string? Error;
     private string? Summary;
     private bool Busy;
+    private string HistoryReportType = "Return_Items";
     private bool HadFailures;
     private int Revision;
     private IReadOnlyList<ImportResult> History = Array.Empty<ImportResult>();
     private IReadOnlyList<RawRowPreview> Preview = Array.Empty<RawRowPreview>();
     private long? PreviewId;
     protected override void OnInitialized() => Refresh();
-    private async Task RunImport()
+    private async Task RunImport(string reportType)
     {
         if (Busy) return;
         Busy = true; Error = null; Summary = null; ClosePreview();
+        HistoryReportType = reportType;
         try
         {
-            var results = await Importer.ImportAsync();
+            var results = await Importer.ImportAsync(reportType);
             var imported = results.Count(x => x.Status == "Imported");
             var skipped = results.Count(x => x.Status == "Skipped");
             var failed = results.Count(x => x.Status == "Failed");
             HadFailures = failed > 0;
-            Summary = results.Count == 0 ? "Brak obsługiwanych plików w folderze Return_Items." : $"Zakończono: {imported} nowych plików, {skipped} duplikatów, {failed} błędów; {results.Where(x => x.Status == "Imported").Sum(x => x.Rows ?? 0)} nowych surowych wierszy.";
+            Summary = results.Count == 0 ? $"Brak obsługiwanych plików w folderze {reportType}." : $"{reportType}: zakończono: {imported} nowych plików, {skipped} duplikatów, {failed} błędów; {results.Where(x => x.Status == "Imported").Sum(x => x.Rows ?? 0)} nowych surowych wierszy.";
         }
         catch (Exception ex) { Error = $"Import przerwany: {ex.Message}"; }
         finally
@@ -97,9 +105,16 @@
             Busy = false;
         }
     }
+    private void SelectHistory(string reportType)
+    {
+        if (Busy || !VendorReportImporter.Supports(reportType)) return;
+        HistoryReportType = reportType;
+        ClosePreview();
+        Refresh();
+    }
     private void ShowPreview(long id)
     {
-        try { Preview = Importer.ReadPreview(id); PreviewId = id; }
+        try { Preview = Importer.ReadPreview(HistoryReportType, id); PreviewId = id; }
         catch (Exception ex) { ClosePreview(); Error = $"Podgląd niedostępny: {ex.Message}"; }
     }
     private void ClosePreview() { PreviewId = null; Preview = Array.Empty<RawRowPreview>(); }
@@ -110,7 +125,7 @@
         Error = null; Snapshot = null;
         try { Snapshot = Folders.Read(); }
         catch (Exception ex) { Error = $"Nie można sprawdzić folderów: {ex.Message}"; }
-        try { History = Importer.ReadHistory(); }
+        try { History = Importer.ReadHistory(HistoryReportType); }
         catch (Exception ex) { History = Array.Empty<ImportResult>(); Error = (Error is null ? "" : Error + " ") + $"Nie można odczytać historii: {ex.Message}"; }
     }
 }
