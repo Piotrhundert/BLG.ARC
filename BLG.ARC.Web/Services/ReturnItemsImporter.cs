@@ -10,10 +10,10 @@ namespace BLG.ARC.Web.Services;
 public sealed record ImportResult(long Id, string FileName, string Status, long? Rows, string? Message, string? CompletedUtc);
 public sealed record RawRowPreview(string Sheet, long Row, string Json);
 
-// ARC-005: shared manual, loss-aware raw ingestion; no business mappings or quantity aggregation.
+// ARC-006: shared manual, loss-aware raw ingestion; no business mappings or quantity aggregation.
 public sealed class VendorReportImporter(ImportFolderService folders, ArcDatabaseService database, ILogger<VendorReportImporter> logger)
 {
-    public static bool Supports(string reportType) => reportType is "Return_Items" or "Return_Summary";
+    public static bool Supports(string reportType) => reportType is "Return_Items" or "Return_Summary" or "ShipmentsSummary";
     private static void RequireReportType(string reportType)
     {
         if (!Supports(reportType)) throw new ArgumentException("Nieobsługiwany typ raportu.", nameof(reportType));

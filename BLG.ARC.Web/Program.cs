@@ -9,6 +9,7 @@ builder.Services.AddRazorComponents()
 builder.Services.AddSingleton<ImportFolderService>();
 builder.Services.AddSingleton<ArcDatabaseService>();
 builder.Services.AddSingleton<VendorReportImporter>();
+builder.Services.AddSingleton<DatabaseExplorerService>();
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();

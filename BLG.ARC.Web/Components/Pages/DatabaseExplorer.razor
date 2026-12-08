@@ -1,0 +1,120 @@
+@page "/database-explorer"
+@using BLG.ARC.Web.Services
+@inject DatabaseExplorerService Explorer
+<PageTitle>Baza danych | BLG ARC</PageTitle>
+<div class="arc-page-heading">
+    <div><div class="arc-eyebrow">SYSTEM / SQLITE</div><h1>Eksplorator bazy danych</h1><p>Podgląd zapisanych raportów Vendor – tylko do odczytu.</p></div>
+    <button class="arc-button arc-button-outline" type="button" @onclick="Reload">Odśwież</button>
+</div>
+<DatabasePanel @key="Revision" />
+<section class="arc-panel arc-section">
+    <h2>Surowe dane raportów</h2>
+    <p>Wybierz raport, import i arkusz. To zapis źródłowy, jeszcze bez normalizacji, łączenia ani sumowania ilości.</p>
+    <div class="arc-actions" style="margin-bottom:16px">
+        @foreach (var report in ImportFolderService.Reports)
+        {
+            <button type="button" class="@(ReportType == report.Name ? "arc-button" : "arc-button arc-button-outline")" @onclick="() => ChooseType(report.Name)">@report.Name</button>
+        }
+    </div>
+    @if (Error is not null) { <div class="arc-feedback arc-feedback-error" role="alert">@Error</div> }
+    @if (Imports.Count == 0)
+    {
+        <div class="arc-empty">Brak udanych importów tego typu. <a href="import-center">Przejdź do Centrum importu</a>.</div>
+    }
+    else
+    {
+        <label class="arc-field-label" for="import-id">Zaimportowany plik (ostatnie 100 udanych importów)</label>
+        <select id="import-id" class="arc-input" value="@ImportId" @onchange="ChooseImport">
+            @foreach (var item in Imports) { <option value="@item.Id">#@item.Id · @item.Name · @item.Rows wierszy</option> }
+        </select>
+        @if (Sheets.Count > 0)
+        {
+            <label class="arc-field-label" style="margin-top:12px" for="sheet-index">Arkusz</label>
+            <select id="sheet-index" class="arc-input" value="@SheetIndex" @onchange="ChooseSheet">
+                @foreach (var item in Sheets) { <option value="@item.Index">@item.Name · @item.Rows wierszy</option> }
+            </select>
+        }
+        @if (Data is not null)
+        {
+            <div class="arc-divider"></div>
+            <p class="arc-help">Kolumny opisano pierwszym zapisanym wierszem, który pozostaje także widoczny w tabeli. To nie jest potwierdzone rozpoznanie nagłówków. Długie wartości skrócono do 1000 znaków.</p>
+            @if (Data.ColumnsLimited) { <p class="arc-help">Podgląd ograniczony do pierwszych 64 kolumn; zapis w bazie pozostaje pełny.</p> }
+            <div class="arc-actions" style="margin-bottom:12px">
+                <button type="button" class="arc-button arc-button-outline" disabled="@(Offset == 0)" @onclick="Previous">← Poprzednia</button>
+                <span>Wiersze @(FirstShown)–@(LastShown) z @TotalRows</span>
+                <button type="button" class="arc-button arc-button-outline" disabled="@(Offset + DatabaseExplorerService.PageSize >= TotalRows)" @onclick="Next">Następna →</button>
+            </div>
+            <div class="table-responsive" style="max-height:65vh;overflow:auto">
+                <table class="arc-table"><thead><tr><th>Wiersz źródłowy</th>
+                    @foreach (var heading in Data.Headers) { <th style="max-width:320px;white-space:normal;overflow-wrap:anywhere">@heading</th> }
+                </tr></thead><tbody>
+                    @foreach (var row in Data.Rows)
+                    {
+                        <tr><th scope="row">@row.Number</th>
+                            @for (int i = 0; i < Data.Headers.Count; i++)
+                            { <td style="max-width:420px;white-space:normal;overflow-wrap:anywhere">@(i < row.Cells.Count ? row.Cells[i] : "")</td> }
+                        </tr>
+                    }
+                </tbody></table>
+            </div>
+        }
+    }
+</section>
+@code {
+    private string ReportType = "Return_Items";
+    private long ImportId;
+    private int SheetIndex;
+    private long Offset;
+    private int Revision;
+    private string? Error;
+    private IReadOnlyList<ExplorerImport> Imports = [];
+    private IReadOnlyList<ExplorerSheet> Sheets = [];
+    private ExplorerPage? Data;
+    private long TotalRows => Sheets.FirstOrDefault(x => x.Index == SheetIndex)?.Rows ?? 0;
+    private long FirstShown => Data?.Rows.Count > 0 ? Offset + 1 : 0;
+    private long LastShown => Offset + (Data?.Rows.Count ?? 0);
+    protected override void OnInitialized() => Reload();
+    private void ChooseType(string type) { ReportType = type; ImportId = 0; Reload(); }
+    private void Reload()
+    {
+        Revision++; Error = null; Data = null; Sheets = []; Imports = [];
+        try
+        {
+            Imports = Explorer.Imports(ReportType);
+            if (!Imports.Any(x => x.Id == ImportId)) ImportId = Imports.FirstOrDefault()?.Id ?? 0;
+            LoadSheets();
+        }
+        catch (Exception ex) { Error = $"Nie można odczytać bazy: {ex.Message}"; }
+    }
+    private void ChooseImport(ChangeEventArgs args)
+    {
+        if (long.TryParse(args.Value?.ToString(), out var id) && Imports.Any(x => x.Id == id))
+        { ImportId = id; LoadSheets(); }
+    }
+    private void LoadSheets()
+    {
+        Error = null; Sheets = []; Data = null; Offset = 0;
+        if (ImportId == 0) return;
+        try
+        {
+            Sheets = Explorer.Sheets(ReportType, ImportId);
+            SheetIndex = Sheets.FirstOrDefault()?.Index ?? 0;
+            LoadPage();
+        }
+        catch (Exception ex) { Error = $"Nie można odczytać arkuszy: {ex.Message}"; }
+    }
+    private void ChooseSheet(ChangeEventArgs args)
+    {
+        if (int.TryParse(args.Value?.ToString(), out var index) && Sheets.Any(x => x.Index == index))
+        { SheetIndex = index; Offset = 0; LoadPage(); }
+    }
+    private void LoadPage()
+    {
+        Error = null; Data = null;
+        if (Sheets.Count == 0) return;
+        try { Data = Explorer.Page(ReportType, ImportId, SheetIndex, Offset); }
+        catch (Exception ex) { Error = $"Nie można odczytać wierszy: {ex.Message}"; }
+    }
+    private void Previous() { Offset = Math.Max(0, Offset - DatabaseExplorerService.PageSize); LoadPage(); }
+    private void Next() { if (Offset + DatabaseExplorerService.PageSize < TotalRows) { Offset += DatabaseExplorerService.PageSize; LoadPage(); } }
+}

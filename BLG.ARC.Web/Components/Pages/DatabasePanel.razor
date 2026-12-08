@@ -20,8 +20,9 @@
             <dt>Surowe wiersze</dt><dd>@(Status.RawRowCount?.ToString() ?? "—")</dd>
             <dt>Ostatnie sprawdzenie</dt><dd>@Status.CheckedAt.ToString("dd.MM.yyyy HH:mm:ss")</dd>
         </dl>
+        <a class="arc-text-link" href="database-explorer">Przeglądaj zapisane dane →</a>
     }
-    <p class="arc-help">Baza przechowuje surowe dane Return_Items i Return_Summary. Liczniki dotyczą zapisanych prób importu i wierszy, nie zwrotów ani sztuk produktów.</p>
+    <p class="arc-help">Baza przechowuje surowe dane trzech raportów Vendor. Liczniki dotyczą zapisanych prób importu i wierszy, nie zwrotów ani sztuk produktów.</p>
 </section>
 @code {
     private DatabaseStatus? Status;

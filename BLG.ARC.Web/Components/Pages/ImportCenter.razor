@@ -4,7 +4,7 @@
 @inject VendorReportImporter Importer
 <PageTitle>Centrum importu | BLG ARC</PageTitle>
 <div class="arc-page-heading"><div><div class="arc-eyebrow">DANE VENDOR / IMPORT</div><h1>Centrum importu</h1><p>Zarządzanie raportami pobieranymi z Amazon Vendor.</p></div><div class="arc-actions"><button type="button" class="arc-button" disabled="@Busy" @onclick="Refresh">Sprawdź foldery</button><a class="arc-button arc-button-outline" href="arc-settings">Ustawienia</a></div></div>
-<div class="arc-notice"><strong>Import Return_Items i Return_Summary – tryb ręczny</strong><span>Importujemy surowe wiersze z osobnych folderów Return_Items i Return_Summary (XLSX, XLS, CSV). ShipmentsSummary jest tylko sprawdzany. Nie łączymy ani nie sumujemy danych z raportów. Nazwa folderu określa typ raportu; rozpoznawanie nagłówków i rynków zostanie dodane później.</span></div>
+<div class="arc-notice"><strong>Import wszystkich raportów Vendor – tryb ręczny</strong><span>Importujemy surowe wiersze z osobnych folderów Return_Items, Return_Summary i ShipmentsSummary (XLSX, XLS, CSV). Raport z samym nagłówkiem może zostać zapisany; poprawność jego struktury sprawdzimy w kolejnym etapie. Nie łączymy ani nie sumujemy danych z raportów. Nazwa folderu określa typ raportu; rozpoznawanie nagłówków i rynków zostanie dodane później.</span></div>
 @if (Error is not null) { <div class="arc-feedback arc-feedback-error" role="alert">@Error</div> }
 @if (Summary is not null) { <div class="arc-feedback @(HadFailures ? "arc-feedback-error" : "arc-feedback-success")" role="status">@Summary</div> }
 @if (Snapshot is not null)
@@ -37,7 +37,7 @@
     </tbody></table></div>
 </section>
 <section class="arc-panel arc-section">
-    <h2>Historia importów · @HistoryReportType</h2><p>Ostatnie 30 prób dla wybranego typu, także błędy i pominięte duplikaty. Wiersze obejmują nagłówki, nie są liczbą zwrotów.</p>
+    <h2>Historia importów · @HistoryReportType</h2><a class="arc-text-link" href="database-explorer">Otwórz eksplorator bazy danych →</a><p>Ostatnie 30 prób dla wybranego typu, także błędy i pominięte duplikaty. Wiersze obejmują nagłówki, nie są liczbą zwrotów.</p>
     <div class="arc-actions" style="margin-bottom: 14px" aria-label="Wybór typu raportu">
         @foreach (var report in ImportFolderService.Reports.Where(x => VendorReportImporter.Supports(x.Name)))
         {
