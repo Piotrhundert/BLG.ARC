@@ -10,6 +10,7 @@ builder.Services.AddSingleton<ImportFolderService>();
 builder.Services.AddSingleton<ArcDatabaseService>();
 builder.Services.AddSingleton<VendorReportImporter>();
 builder.Services.AddSingleton<DatabaseExplorerService>();
+builder.Services.AddSingleton<DataNormalizationService>();
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();

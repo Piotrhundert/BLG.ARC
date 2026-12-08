@@ -1,10 +1,10 @@
 namespace BLG.ARC.Web.Persistence;
 
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
-// A subsequent package must add an explicit, non-destructive upgrade from version 1.
 internal static class ArcSchema
 {
-    public const int Version = 1;
+    public const int Version = 2;
+
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
             Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -33,5 +33,39 @@ internal static class ArcSchema
         );
         CREATE UNIQUE INDEX UX_RawReportRows_Position ON RawReportRows(ImportRunId, SheetIndex, RowNumber);
         PRAGMA user_version = 1;
+        """;
+
+    // Non-destructive additive migration. Existing raw imports and archives are untouched.
+    public const string UpgradeVersion1To2 = """
+        CREATE TABLE NormalizationRuns (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ImportRunId INTEGER NOT NULL REFERENCES ImportRuns(Id) ON DELETE RESTRICT,
+            ReportType TEXT NOT NULL CHECK (ReportType IN ('Return_Items','Return_Summary','ShipmentsSummary')),
+            StartedUtc TEXT NOT NULL,
+            CompletedUtc TEXT NOT NULL,
+            Status TEXT NOT NULL CHECK (Status IN ('Completed','NeedsReview','NoData','Failed')),
+            HeaderMapJson TEXT NOT NULL,
+            DataRowCount INTEGER NOT NULL DEFAULT 0 CHECK (DataRowCount >= 0),
+            WarningCount INTEGER NOT NULL DEFAULT 0 CHECK (WarningCount >= 0),
+            ErrorCount INTEGER NOT NULL DEFAULT 0 CHECK (ErrorCount >= 0),
+            Message TEXT NULL
+        );
+        CREATE INDEX IX_NormalizationRuns_ImportRunId ON NormalizationRuns(ImportRunId);
+        CREATE INDEX IX_NormalizationRuns_ReportType_CompletedUtc ON NormalizationRuns(ReportType, CompletedUtc);
+
+        CREATE TABLE NormalizedReportRows (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            NormalizationRunId INTEGER NOT NULL REFERENCES NormalizationRuns(Id) ON DELETE RESTRICT,
+            SourceRowId INTEGER NOT NULL REFERENCES RawReportRows(Id) ON DELETE RESTRICT,
+            ReportType TEXT NOT NULL CHECK (ReportType IN ('Return_Items','Return_Summary','ShipmentsSummary')),
+            Market TEXT NULL,
+            ValidationStatus TEXT NOT NULL CHECK (ValidationStatus IN ('OK','NeedsReview')),
+            NormalizedJson TEXT NOT NULL,
+            WarningsJson TEXT NOT NULL,
+            UNIQUE (NormalizationRunId, SourceRowId)
+        );
+        CREATE INDEX IX_NormalizedReportRows_ReportType_Market ON NormalizedReportRows(ReportType, Market);
+        CREATE INDEX IX_NormalizedReportRows_NormalizationRunId ON NormalizedReportRows(NormalizationRunId);
+        PRAGMA user_version = 2;
         """;
 }

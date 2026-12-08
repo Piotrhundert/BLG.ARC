@@ -1,0 +1,215 @@
+@page "/data-normalization"
+@using BLG.ARC.Web.Services
+@inject DataNormalizationService Normalizer
+<PageTitle>Normalizacja danych | BLG ARC</PageTitle>
+
+<div class="arc-page-heading">
+    <div>
+        <div class="arc-eyebrow">DANE VENDOR / ETL</div>
+        <h1>Normalizacja danych</h1>
+        <p>Ujednolicanie nagłówków, dat, liczb, walut i rynków – bez zmiany surowych raportów.</p>
+    </div>
+    <a class="arc-button arc-button-outline" href="database-explorer">Baza danych</a>
+</div>
+
+<div class="arc-notice">
+    <strong>Bezpieczna warstwa pośrednia</strong>
+    <span>Normalizacja tworzy osobny zapis w tabelach NormalizationRuns i NormalizedReportRows. Oryginalne pliki, archiwum i RawReportRows nie są modyfikowane. Nie usuwamy duplikatów, nie sumujemy ilości i nie łączymy jeszcze trzech raportów.</span>
+</div>
+
+@if (Error is not null) { <div class="arc-feedback arc-feedback-error" role="alert">@Error</div> }
+@if (Summary is not null) { <div class="arc-feedback @(HadFailures ? "arc-feedback-error" : "arc-feedback-success")" role="status">@Summary</div> }
+
+<section class="arc-panel arc-section">
+    <h2>Wybierz rodzaj raportu</h2>
+    <div class="arc-actions" style="margin-bottom:16px">
+        @foreach (var report in ImportFolderService.Reports)
+        {
+            <button type="button" class="@(SelectedReport == report.Name ? "arc-button" : "arc-button arc-button-outline")"
+                    aria-pressed="@(SelectedReport == report.Name ? "true" : "false")"
+                    disabled="@Busy" @onclick="() => SelectReport(report.Name)">@report.Name</button>
+        }
+    </div>
+    <p class="arc-help">Operacja obejmuje wszystkie udane importy wybranego typu zapisane dotychczas w lokalnej bazie. Ponowne uruchomienie tworzy nową wersję normalizacji i nie nadpisuje poprzedniej.</p>
+    <button type="button" class="arc-button" disabled="@Busy" @onclick="Normalize">
+        @(Busy ? "Trwa normalizacja…" : $"Normalizuj zapisane pliki · {SelectedReport}")
+    </button>
+</section>
+
+<section class="arc-panel arc-section">
+    <div class="arc-page-heading" style="margin-bottom:12px">
+        <div><h2>Historia normalizacji · @SelectedReport</h2><p>Ostatnie 50 prób, w tym ponowne przetwarzanie i błędy.</p></div>
+        <button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Refresh">Odśwież</button>
+    </div>
+    @if (History.Count == 0)
+    {
+        <div class="arc-empty">Brak normalizacji. Najpierw zaimportuj raport w Centrum importu, a następnie uruchom normalizację.</div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="arc-table">
+                <thead><tr><th>Plik źródłowy</th><th>Status</th><th>Wiersze danych</th><th>Ostrzeżenia</th><th>Błędy</th><th>Wynik</th></tr></thead>
+                <tbody>
+                    @foreach (var item in History)
+                    {
+                        <tr>
+                            <td><strong>@item.FileName</strong><small style="display:block">Import #@item.ImportRunId · Normalizacja #@item.Id</small></td>
+                            <td><span class="arc-pill">@StatusLabel(item.Status)</span></td>
+                            <td>@item.DataRows</td>
+                            <td>@item.Warnings</td>
+                            <td>@item.Errors</td>
+                            <td>
+                                <button type="button" class="arc-button arc-button-outline" disabled="@(Busy || item.Status == "Failed")" @onclick="() => ShowDetails(item.Id)">Szczegóły</button>
+                            </td>
+                        </tr>
+                        @if (item.Message is not null)
+                        {
+                            <tr><td colspan="6"><span class="arc-help">@item.Message</span></td></tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@if (SelectedRunId is not null)
+{
+    <section class="arc-panel arc-section">
+        <div class="arc-page-heading" style="margin-bottom:12px">
+            <div><h2>Szczegóły normalizacji #@SelectedRunId</h2><p>Mapowanie nagłówków i podgląd pierwszych 25 znormalizowanych wierszy.</p></div>
+            <button type="button" class="arc-button arc-button-outline" @onclick="CloseDetails">Zamknij</button>
+        </div>
+        @if (HeaderMapJson is not null)
+        {
+            <h3>Mapowanie nagłówków źródłowych</h3>
+            <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto">@HeaderMapJson</pre>
+        }
+        <h3>Podgląd znormalizowanych danych</h3>
+        @if (Preview.Count == 0)
+        {
+            <div class="arc-empty">Ta próba nie zawiera znormalizowanych wierszy danych.</div>
+        }
+        else
+        {
+            @foreach (var row in Preview)
+            {
+                <div class="arc-divider"></div>
+                <div class="arc-source-row">
+                    <div><strong>@row.Sheet · wiersz źródłowy @row.SourceRow</strong><small>Rynek: @(row.Market ?? "nierozpoznany")</small></div>
+                    <span class="arc-pill">@(row.Status == "OK" ? "Poprawny" : "Do weryfikacji")</span>
+                </div>
+                <details>
+                    <summary class="arc-text-link">Pokaż ujednolicone pola</summary>
+                    <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto">@row.NormalizedJson</pre>
+                </details>
+                @if (row.WarningsJson != "[]")
+                {
+                    <p class="arc-error-text">Ostrzeżenia: @row.WarningsJson</p>
+                }
+            }
+        }
+    </section>
+}
+
+<section class="arc-panel arc-section">
+    <h2>Mapowanie Vendor code → rynek</h2>
+    <p>Mapowanie zostało odczytane z przesłanych raportów Return_Summary, w których Vendor code występuje razem z Marketplace. Nie dopisujemy kodu UK bez potwierdzonego przykładu.</p>
+    <div class="table-responsive">
+        <table class="arc-table">
+            <thead><tr><th>Vendor code</th><th>Rynek</th><th>Źródło</th></tr></thead>
+            <tbody>
+                @foreach (var item in VendorMarketRows)
+                {
+                    <tr><td><strong>@item.Code</strong></td><td>@item.Market</td><td>Potwierdzony w dostarczonym Return_Summary</td></tr>
+                }
+                <tr><td>—</td><td>UK</td><td>Brak kodu w dostarczonej próbce – nie skonfigurowano</td></tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@code {
+    private sealed record VendorMarketRow(string Code, string Market);
+    private static readonly VendorMarketRow[] VendorMarketRows =
+    [
+        new("3J1YM", "DE"), new("9T736", "BE"), new("7J5B3", "ES"), new("HQ5DT", "FR"),
+        new("B95A7", "IT"), new("IR5DV", "NL"), new("OF6KT", "SE"), new("XW5PL", "PL")
+    ];
+
+    private string SelectedReport = "Return_Items";
+    private bool Busy;
+    private bool HadFailures;
+    private string? Error;
+    private string? Summary;
+    private long? SelectedRunId;
+    private string? HeaderMapJson;
+    private IReadOnlyList<NormalizationResult> History = Array.Empty<NormalizationResult>();
+    private IReadOnlyList<NormalizedRowPreview> Preview = Array.Empty<NormalizedRowPreview>();
+
+    protected override void OnInitialized() => Refresh();
+
+    private void SelectReport(string reportType)
+    {
+        if (Busy || !VendorReportImporter.Supports(reportType)) return;
+        SelectedReport = reportType;
+        Summary = null;
+        CloseDetails();
+        Refresh();
+    }
+
+    private async Task Normalize()
+    {
+        if (Busy) return;
+        Busy = true; Error = null; Summary = null; HadFailures = false; CloseDetails();
+        try
+        {
+            var results = await Task.Run(() => Normalizer.NormalizeAll(SelectedReport));
+            var completed = results.Count(x => x.Status == "Completed");
+            var review = results.Count(x => x.Status == "NeedsReview");
+            var noData = results.Count(x => x.Status == "NoData");
+            var failed = results.Count(x => x.Status == "Failed");
+            HadFailures = failed > 0 || review > 0;
+            Summary = results.Count == 0
+                ? $"Brak udanych importów {SelectedReport} do normalizacji."
+                : $"{SelectedReport}: {completed} poprawnych, {review} do weryfikacji, {noData} pustych raportów, {failed} błędów. Znormalizowano {results.Sum(x => x.DataRows)} wierszy danych.";
+        }
+        catch (Exception ex) { Error = $"Normalizacja przerwana: {ex.Message}"; }
+        finally { Refresh(); Busy = false; }
+    }
+
+    private void Refresh()
+    {
+        Error = null;
+        try { History = Normalizer.ReadHistory(SelectedReport); }
+        catch (Exception ex) { History = Array.Empty<NormalizationResult>(); Error = $"Nie można odczytać historii normalizacji: {ex.Message}"; }
+    }
+
+    private void ShowDetails(long runId)
+    {
+        try
+        {
+            HeaderMapJson = Normalizer.ReadHeaderMap(runId);
+            Preview = Normalizer.ReadPreview(runId);
+            SelectedRunId = runId;
+        }
+        catch (Exception ex) { CloseDetails(); Error = $"Nie można odczytać szczegółów: {ex.Message}"; }
+    }
+
+    private void CloseDetails()
+    {
+        SelectedRunId = null;
+        HeaderMapJson = null;
+        Preview = Array.Empty<NormalizedRowPreview>();
+    }
+
+    private static string StatusLabel(string status) => status switch
+    {
+        "Completed" => "Poprawnie",
+        "NeedsReview" => "Do weryfikacji",
+        "NoData" => "Brak danych",
+        "Failed" => "Błąd",
+        _ => status
+    };
+}

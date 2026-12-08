@@ -6,7 +6,7 @@
     <div><div class="arc-eyebrow">AMAZON VENDOR / DASHBOARD</div><h1>Dashboard operacyjny</h1><p>Centralne miejsce obsługi zwrotów Amazon Vendor.</p></div>
     <a class="arc-button" href="import-center">Przejdź do importu <span aria-hidden="true">→</span></a>
 </div>
-<div class="arc-notice"><strong>Konfiguracja lokalnych źródeł</strong><span>Można skonfigurować i sprawdzić foldery. Importery wszystkich trzech raportów Vendor są dostępne. Statystyki biznesowe pojawią się po normalizacji i weryfikacji danych.</span></div>
+<div class="arc-notice"><strong>Konfiguracja lokalnych źródeł</strong><span>Można skonfigurować i sprawdzić foldery. Importery wszystkich trzech raportów Vendor są dostępne. Statystyki biznesowe pojawią się po normalizacji i weryfikacji danych. Normalizację można uruchomić w osobnej zakładce.</span></div>
 <div class="arc-kpi-grid">
     @foreach (var label in Metrics)
     {
@@ -25,7 +25,7 @@
     </section>
     <section class="arc-panel"><h2>Rynki objęte projektem</h2><p>9 rynków Amazon Vendor</p><div class="arc-markets">
         @foreach (var market in Markets) { <span>@market</span> }
-        </div><div class="arc-divider"></div><h2>Najbliższy etap</h2><p>@(Snapshot?.IsSaved == true ? "Test importu ShipmentsSummary i podgląd bazy. Następnie normalizacja danych." : "Zapisanie konfiguracji katalogów źródłowych.")</p><a class="arc-text-link" href="arc-settings">Ustawienia projektu →</a></section>
+        </div><div class="arc-divider"></div><h2>Najbliższy etap</h2><p>@(Snapshot?.IsSaved == true ? "Normalizacja nagłówków, dat, liczb i rynków dla trzech raportów Vendor." : "Zapisanie konfiguracji katalogów źródłowych.")</p><a class="arc-text-link" href="arc-settings">Ustawienia projektu →</a></section>
 </div>
 <DatabasePanel />
 @code {

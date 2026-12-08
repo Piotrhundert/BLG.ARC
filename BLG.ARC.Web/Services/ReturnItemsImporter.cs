@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BLG.ARC.Web.Persistence;
 using ExcelDataReader;
 using Microsoft.Data.Sqlite;
 
@@ -286,7 +287,7 @@ public sealed class VendorReportImporter(ImportFolderService folders, ArcDatabas
     {
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version;";
-        if (Convert.ToInt32(command.ExecuteScalar()) != 1) throw new InvalidOperationException("Nieobsługiwana wersja schematu SQLite.");
+        if (Convert.ToInt32(command.ExecuteScalar()) != ArcSchema.Version) throw new InvalidOperationException("Nieobsługiwana wersja schematu SQLite.");
     }
 
     private static string UtcNow() => DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BLG.ARC.Web.Persistence;
 using Microsoft.Data.Sqlite;
 
 namespace BLG.ARC.Web.Services;
@@ -24,7 +25,7 @@ public sealed class DatabaseExplorerService(ArcDatabaseService database)
             connection.Open();
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version;";
-            if (Convert.ToInt32(command.ExecuteScalar()) != 1)
+            if (Convert.ToInt32(command.ExecuteScalar()) != ArcSchema.Version)
                 throw new InvalidOperationException("Nieobsługiwana wersja schematu bazy.");
             return connection;
         }
