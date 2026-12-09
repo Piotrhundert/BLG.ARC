@@ -1,0 +1,75 @@
+@page "/blg-returns"
+@using BLG.ARC.Web.Services
+@inject BlgReturnImportService Blg
+<PageTitle>Zwroty BLG (Excel) | BLG ARC</PageTitle>
+<div class="arc-page-heading">
+    <div><div class="arc-eyebrow">OPERACJE / DANE BLG</div><h1>Zwroty BLG (Excel)</h1><p>Import dotychczasowej ewidencji zwrotów, niezależnie od raportów Vendor.</p></div>
+    <a class="arc-button arc-button-outline" href="return-register">Ewidencja Vendor</a>
+</div>
+<div class="arc-notice"><strong>Osobna migawka pliku BLG</strong><span>Nie nadpisujemy danych Vendor ani statusów obsługi aplikacji. Każdy nowy plik zapisujemy jako oddzielną wersję. Zachowujemy wiersze z brakami i wszystkie 19 rozpoznanych pól. Nie sumujemy ani nie usuwamy powtórzeń biznesowych na tym etapie.</span></div>
+@if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
+@if(Message is not null){<div class="arc-feedback arc-feedback-success" role="status">@Message</div>}
+<section class="arc-panel arc-section">
+    <h2>Import pliku Zwroty Amazon</h2>
+    <p>Skopiuj XLSX (do 50 MB) do lokalnego folderu. Importujemy wyłącznie arkusz <strong>Zwroty Amazon</strong>, nie arkusz Dane ani tabelę przestawną.</p>
+    <label class="arc-field-label">Folder importu BLG</label><input class="arc-input" aria-label="Folder importu BLG" value="@Blg.ImportDirectory" readonly />
+    <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Reload">Odśwież listę plików</button></div>
+    @if(Files.Count==0){<p class="arc-help">Brak plików XLSX. Skopiuj plik do folderu i odśwież listę.</p>}
+    else{<label for="blg-file" class="arc-field-label">Plik ewidencji</label><select id="blg-file" class="arc-input" @bind="Selected" disabled="@Busy"><option value="">Wybierz plik</option>@foreach(var f in Files){<option value="@f">@f</option>}</select>}
+    <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button" disabled="@(Busy||string.IsNullOrEmpty(Selected))" @onclick="Import">@(Busy?"Trwa import…":"Importuj zwroty BLG")</button></div>
+    <p class="arc-help">Import nie przelicza formuł Excela; odczytuje zapisane wyniki. Zamknij plik przed importem. Identyczna zawartość nie tworzy drugiej wersji.</p>
+</section>
+@if(Data?.Active is BlgImport active)
+{
+    <section class="arc-panel arc-section">
+        <h2>Aktywna wersja #@active.Id</h2><p>@active.FileName · @active.SheetName · @Local(active.ImportedUtc)</p>
+        <div class="arc-kpi-grid">
+            <div class="arc-panel arc-kpi"><span>Wiersze we wszystkich latach</span><strong>@active.Rows</strong></div>
+            <div class="arc-panel arc-kpi"><span>Wiersze bez ostrzeżeń</span><strong>@(active.Rows-active.Review)</strong></div>
+            <div class="arc-panel arc-kpi"><span>Do weryfikacji (nie usunięto)</span><strong>@active.Review</strong></div>
+            <div class="arc-panel arc-kpi"><span>Wyniki aktualnego filtra</span><strong>@Data.Filtered</strong></div>
+        </div>
+    </section>
+    <section class="arc-panel arc-section">
+        <h2>Podgląd ewidencji BLG</h2>
+        <div class="arc-actions">
+            <label for="blg-search">VRET / nr zwrotu / PO / produkt / konto</label><input id="blg-search" class="arc-input" maxlength="250" @bind="Search" disabled="@Busy" />
+            <label for="blg-year">Rok</label><select id="blg-year" class="arc-input" @bind="Year" disabled="@Busy"><option value="">Wszystkie lata</option>@foreach(var y in Years){<option value="@y">@y</option>}<option value="unknown">Brak daty</option></select>
+            <label><input type="checkbox" @bind="ReviewOnly" disabled="@Busy" /> Tylko do weryfikacji</label>
+            <button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Apply">Szukaj</button>
+        </div>
+        <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Offset==0)" @onclick="Previous">← Poprzednia</button><span>@(Data.Filtered==0?0:Offset+1)–@Math.Min(Offset+50,Data.Filtered) z @Data.Filtered</span><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Offset+50>=Data.Filtered)" @onclick="Next">Następna →</button></div>
+        <div class="table-responsive"><table class="arc-table"><thead><tr><th>Wiersz</th><th>Data</th><th>Nr zwrotu/lp</th><th>VRET</th><th>Vendor konto</th><th>PO</th><th>Produkt</th><th>Ilość</th><th>Status BLG</th><th>Kontrola</th><th>Szczegóły</th></tr></thead><tbody>
+            @foreach(var row in Data.Rows)
+            {
+                <tr><td>@row.RowNumber</td><td>@row.Date</td><td>@row.Tracking</td><td>@row.Vret</td><td>@row.VendorRaw</td><td>@row.PO</td><td>@row.Product</td><td>@row.Quantity</td><td>@row.Status</td><td>@(row.Review?"Do weryfikacji":"OK")</td><td><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="() => { Detail = row; }">Pokaż</button></td></tr>
+            }
+        </tbody></table></div>
+        @if(Data.Rows.Count==0){<div class="arc-empty">Brak wyników dla filtra.</div>}
+        @if(Detail is not null)
+        {
+            <div class="arc-panel" style="margin-top:16px"><div class="arc-actions"><h3>Wiersz źródłowy @Detail.RowNumber</h3><button type="button" class="arc-button arc-button-outline" @onclick="() => { Detail = null; }">Zamknij</button></div><p>Ostrzeżenia: @Detail.WarningsJson</p><pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:450px;overflow:auto">@Pretty(Detail.RawJson)</pre></div>
+        }
+    </section>
+    <section class="arc-panel arc-section"><h2>Historia importów (ostatnie 30)</h2><div class="table-responsive"><table class="arc-table"><thead><tr><th>Wersja</th><th>Plik</th><th>Import</th><th>Wiersze</th><th>Do weryfikacji</th><th>Status</th></tr></thead><tbody>@foreach(var item in Data.History){<tr><td>#@item.Id</td><td>@item.FileName</td><td>@Local(item.ImportedUtc)</td><td>@item.Rows</td><td>@item.Review</td><td>@(item.Id==active.Id?"Aktywna":"Archiwalna")</td></tr>}</tbody></table></div></section>
+}
+else if(Data is not null){<div class="arc-empty">Brak zaimportowanej ewidencji BLG.</div>}
+@code {
+    private IReadOnlyList<string> Files=[];
+    private static readonly string[] Years=Enumerable.Range(2021,Math.Max(1,DateTime.Now.Year-2021+1)).Reverse().Select(y=>y.ToString()).ToArray();
+    private string Selected="",Search="",Year=DateTime.Now.Year.ToString(),AppliedSearch="",AppliedYear=DateTime.Now.Year.ToString();
+    private bool ReviewOnly,AppliedReview,Busy;
+    private int Offset;
+    private string? Error,Message;
+    private BlgPage? Data;
+    private BlgRow? Detail;
+    protected override void OnInitialized()=>Reload();
+    private void Reload(){Error=null;try{Files=Blg.ListLocalFiles();if(!Files.Contains(Selected,StringComparer.Ordinal))Selected=Files.Count==1?Files[0]:"";}catch(Exception ex){Files=[];Selected="";Error=$"Folder: {ex.Message}";}try{Load();}catch(Exception ex){Data=null;Error=$"Odczyt: {ex.Message}";}}
+    private void Load(){Detail=null;Data=Blg.Read(AppliedSearch,AppliedYear,AppliedReview,Offset);if(Offset>0&&Data.Rows.Count==0){Offset=0;Data=Blg.Read(AppliedSearch,AppliedYear,AppliedReview,Offset);}}
+    private void Apply(){AppliedSearch=Search;AppliedYear=Year;AppliedReview=ReviewOnly;Offset=0;Reload();}
+    private void Previous(){Offset=Math.Max(0,Offset-50);Reload();}
+    private void Next(){Offset+=50;Reload();}
+    private async Task Import(){if(Busy||string.IsNullOrEmpty(Selected))return;var file=Selected;Busy=true;Error=null;Message=null;try{var r=await Task.Run(()=>Blg.ImportLocal(file));Message=r.Duplicate?$"Plik już istnieje jako wersja #{r.Import.Id}; nie zmieniono aktywnej wersji.":$"Zapisano wersję #{r.Import.Id}: {r.Import.Rows} wierszy, {r.Import.Review} do weryfikacji.";Offset=0;Load();}catch(Exception ex){Error=$"Import: {ex.Message}";}finally{Busy=false;}}
+    private static string Local(string text)=>DateTimeOffset.TryParse(text,out var date)?date.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss"):text;
+    private static string Pretty(string json){using var d=System.Text.Json.JsonDocument.Parse(json);return System.Text.Json.JsonSerializer.Serialize(d.RootElement,new System.Text.Json.JsonSerializerOptions{WriteIndented=true});}
+}

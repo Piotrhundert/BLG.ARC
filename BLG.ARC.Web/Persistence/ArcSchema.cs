@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Persistence;
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
 internal static class ArcSchema
 {
-    public const int Version = 5;
+    public const int Version = 6;
 
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
@@ -210,5 +210,41 @@ internal static class ArcSchema
         CREATE INDEX IX_MaterialCatalogRows_Barcode ON MaterialCatalogRows(ImportId,Barcode);
         CREATE INDEX IX_MaterialCatalogRows_Code ON MaterialCatalogRows(ImportId,MaterialCode);
         PRAGMA user_version=5;
+        """;
+    // ARC-013: independent immutable BLG workbook snapshots.
+    public const string UpgradeVersion5To6 = """
+        CREATE TABLE BlgReturnImports (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            FileName TEXT NOT NULL,
+            Sha256 TEXT NOT NULL UNIQUE CHECK(length(Sha256)=64),
+            ImportedUtc TEXT NOT NULL,
+            SheetName TEXT NOT NULL,
+            RowCount INTEGER NOT NULL CHECK(RowCount>0),
+            ReviewCount INTEGER NOT NULL CHECK(ReviewCount>=0 AND ReviewCount<=RowCount)
+        );
+        CREATE TABLE BlgReturnRows (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ImportId INTEGER NOT NULL REFERENCES BlgReturnImports(Id) ON DELETE RESTRICT,
+            RowNumber INTEGER NOT NULL CHECK(RowNumber>1),
+            ReturnDate TEXT NULL,
+            Tracking TEXT NOT NULL,
+            Vret TEXT NOT NULL,
+            VendorRaw TEXT NOT NULL,
+            VendorCode TEXT NOT NULL,
+            Market TEXT NOT NULL,
+            PurchaseOrder TEXT NOT NULL,
+            Product TEXT NOT NULL,
+            Quantity TEXT NULL,
+            WorkStatus TEXT NOT NULL,
+            RawJson TEXT NOT NULL,
+            WarningsJson TEXT NOT NULL,
+            NeedsReview INTEGER NOT NULL CHECK(NeedsReview IN (0,1)),
+            SearchText TEXT NOT NULL,
+            UNIQUE(ImportId,RowNumber)
+        );
+        CREATE INDEX IX_BlgReturnRows_Vret ON BlgReturnRows(ImportId,Vret,VendorCode);
+        CREATE INDEX IX_BlgReturnRows_Tracking ON BlgReturnRows(ImportId,Tracking);
+        CREATE INDEX IX_BlgReturnRows_Date ON BlgReturnRows(ImportId,ReturnDate);
+        PRAGMA user_version=6;
         """;
 }
