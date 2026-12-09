@@ -1,0 +1,118 @@
+@using BLG.ARC.Web.Services
+@inject ArcDatabaseService Database
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px">
+    <div><small>Data zwrotu (Vendor)</small><div><strong>@Values(Profile.Summaries.Concat(Profile.Items).SelectMany(s=>s.Rows),"ReturnDate")</strong></div></div>
+    <div><small>Ilość deklarowana</small><div><strong>@Show(Profile.Quantity?.Declared?.ToString())</strong> szt.</div></div>
+    <div><small>Ilość w zgodnym wariancie</small><div><strong>@Show(Profile.Quantity?.Items?.ToString())</strong> szt.</div></div>
+    <div><small>Kontrola ilości</small><div><strong>@Show(Profile.Quantity?.Status)</strong></div></div>
+    <div><small>Nr faktury Amazon</small><div><strong>@Values(Profile.Summaries.SelectMany(s=>s.Rows),"InvoiceNumber")</strong></div></div>
+    <div><small>Wartość deklarowana (Summary)</small><div><strong>@Amounts(Profile.Summaries.SelectMany(s=>s.Rows),"TotalCost")</strong></div></div>
+</div>
+@if(Profile.Status!="Powiązany" || Profile.Quantity?.Status!="Zgodne")
+{
+    <div class="arc-notice"><strong>Do sprawdzenia</strong><span>@Show(Profile.Quantity?.Note)</span><details><summary>Ostrzeżenia źródłowe</summary>@foreach(var note in Profile.Notes){<div>@note</div>}</details></div>
+}
+<div class="arc-actions" style="margin:12px 0" role="group" aria-label="Widok szczegółów zwrotu">
+    <button type="button" class="@(Tab==0?"arc-button":"arc-button arc-button-outline")" aria-pressed="@(Tab==0?"true":"false")" @onclick="()=>Tab=0">Produkty i dostawa</button>
+    <button type="button" class="@(Tab==1?"arc-button":"arc-button arc-button-outline")" aria-pressed="@(Tab==1?"true":"false")" @onclick="()=>Tab=1">Dane BLG / DISPUTE (@(Excel?.Rows.Count??0))</button>
+</div>
+@if(Tab==0)
+{
+<h3>Produkty – deklaracja Amazon</h3>
+@if(Profile.Items.Count==0)
+{
+    <p class="arc-empty">Brak Return_Items.</p>
+}
+else
+{
+    @if(Profile.Items.Count>1 || Profile.Quantity?.CandidateImportId is null)
+    {
+        <div class="arc-actions" style="margin-bottom:10px">
+            <label for="reg-item-variant">Wariant raportu</label>
+            <select id="reg-item-variant" class="arc-input" @bind="ItemImportId">
+                <option value="0">Wybierz pojedynczy raport</option>
+                @foreach(var snap in Profile.Items.OrderByDescending(s=>s.ImportId))
+                {<option value="@snap.ImportId">#@snap.ImportId · @snap.FileName · @snap.Rows.Count wierszy @(Profile.Quantity?.CandidateImportId==snap.ImportId?"(zgodny ilościowo)":"")</option>}
+            </select>
+        </div>
+    }
+    @if(Profile.Items.FirstOrDefault(s=>s.ImportId==ItemImportId) is VendorSnapshot chosen)
+    {
+        @if(Profile.Quantity?.CandidateImportId!=chosen.ImportId){<p style="color:#985909">Podgląd wariantu – niepotwierdzony ilościowo.</p>}
+        <div class="table-responsive" style="overflow-x:auto">
+            <table class="arc-table" style="min-width:1060px"><thead><tr><th>Produkt BLG</th><th>PO</th><th>EAN</th><th>Ilość szt.</th><th>Cena jednostkowa</th><th>Waluta</th><th>Wartość zwrotu</th><th>Nr listu</th><th>Powód zwrotu</th></tr></thead><tbody>
+                @foreach(var row in chosen.Rows)
+                {
+                    <tr><td style="min-width:220px"><CatalogProductName Ean="@(row.Get("EAN"))" AmazonName="@(row.Get("Product"))" Matches="@Matches" /></td><td>@Show(row.Get("PurchaseOrder"))</td><td style="white-space:nowrap">@Show(row.Get("EAN"))</td><td>@Show(row.Get("Quantity"))</td><td>@Show(row.Get("CostPerUnit"))</td><td>@Show(row.Get("CurrencyCode"))</td><td>@Show(row.Get("TotalAmount"))</td><td style="min-width:130px">@Show(row.Get("TrackingNumber"))</td><td>@Show(row.Get("Reason"))</td></tr>
+                }
+            </tbody></table>
+        </div>
+        <small>Jeden plik Items, bez sumowania kolejnych pobrań. Ilości i kwoty pochodzą z raportu, nie z fizycznego przyjęcia.</small>
+    }
+    else{<p class="arc-empty">Nie wybrano jednoznacznego wariantu. Wybierz raport do podglądu; nie zmienia to danych w bazie.</p>}
+}
+<h3 style="margin-top:20px">Przesyłki</h3>
+@if(Profile.Tracking.Count==0){<p class="arc-empty">Brak danych ShipmentsSummary.</p>}
+else
+{
+    <div class="table-responsive"><table class="arc-table"><thead><tr><th>Nr listu przewozowego</th><th>Przewoźnik</th><th>Data wysyłki</th><th>Oczekiwane doręczenie</th><th>Status w raportach</th><th>Shipment ID</th></tr></thead><tbody>
+    @foreach(var tracking in Profile.Tracking)
+    {
+        <tr><td style="min-width:140px">@Show(tracking.TrackingId)</td><td>@Values(tracking.Observations,"Carrier")</td><td>@Values(tracking.Observations,"DispatchDate")</td><td>@Values(tracking.Observations,"ExpectedDeliveryDate")</td><td>@Values(tracking.Observations,"Status") @if(tracking.Versions>1||tracking.NeedsReview){<small style="display:block;color:#985909">Sprawdź obserwacje</small>}</td><td>@Show(tracking.ShipmentId)</td></tr>
+    }
+    </tbody></table></div>
+    <small>Wiele wartości oznacza różne obserwacje w raportach, a nie potwierdzone aktualne doręczenie. Ilości przesyłek nie są sumowane.</small>
+}
+
+}
+else
+{
+<h3 style="margin-top:20px">Ewidencja BLG – Zwroty Amazon (Excel)</h3>
+@if(ExcelError is not null){<p class="arc-feedback arc-feedback-error">@ExcelError</p>}
+else if(Excel is RegisterExcelDetails data)
+{
+    @if(data.ImportId is not null){<p class="arc-help">Aktualny Excel: @data.FileName · import #@data.ImportId. Dane tylko do odczytu, również przy podglądzie historycznej wersji Vendor.</p>}
+    <p>@data.Message</p>
+    @if(data.Rows.Count>0)
+    {
+        <div class="table-responsive" style="overflow-x:auto"><table class="arc-table" style="min-width:1080px"><thead><tr><th>Wiersz</th><th>Data</th><th>Nr zwrotu/lp</th><th>Nr VRET</th><th>Vendor konto</th><th>PO</th><th>Produkt</th><th>Ilość szt.</th><th>Powód zwrotu</th><th>Status</th><th>Uwagi</th></tr></thead><tbody>
+        @foreach(var r in data.Rows)
+        {
+            <tr><td>@r.RowNumber @if(r.Review||r.TrackingNotSeen){<small style="display:block;color:#985909">Sprawdź</small>}</td><td>@Show(r.Date??r.Get("Data"))</td><td>@Show(r.Tracking)</td><td>@Show(r.Vret)</td><td>@Show(r.Vendor)</td><td>@Show(r.PO)</td><td style="min-width:180px">@Show(r.Product)</td><td>@Show(r.Quantity??r.Get("Ilość szt"))</td><td>@Show(r.Get("Powód zwrotu"))</td><td>@Show(r.Status)</td><td style="min-width:160px">@Show(r.Get("Uwagi"))</td></tr>
+        }
+        </tbody></table></div>
+        @if(data.Rows.Any(r=>r.TrackingNotSeen)){<p style="color:#985909">Co najmniej jeden numer listu z BLG nie występuje w dostępnych danych Vendor dla tego profilu. Zweryfikuj powiązanie.</p>}
+        <h4>Faktury, wartości i DISPUTE (Excel)</h4>
+        <div class="table-responsive" style="overflow-x:auto"><table class="arc-table" style="min-width:1000px"><thead><tr><th>Wiersz</th><th>Nr faktury</th><th>Invoice</th><th>Cena jednostkowa</th><th>Waluta</th><th>Wartość zwrotu $</th><th>Customer Case</th><th>Rodzaj DISPUTE</th><th>Numer DISPUTE</th><th>Status DISPUTE</th></tr></thead><tbody>
+        @foreach(var r in data.Rows)
+        {
+            <tr><td>@r.RowNumber</td><td>@Show(r.Get("Nr faktury"))</td><td>@Show(r.Get("Invoice"))</td><td>@Show(r.Get("Cena jednostkowa"))</td><td>@Show(r.Get("waluta"))</td><td>@Show(r.Get("Wartość zwrotu $"))</td><td>@Show(r.Get("Customer Case"))</td><td>@Show(r.Get("Rodzaj - DISPUTE"))</td><td>@Show(r.Get("Numer - DISPUTE"))</td><td>@Show(r.Get("Status - DISPUTE"))</td></tr>
+        }
+        </tbody></table></div>
+        <small>Numer wiersza łączy obie tabele. Kwoty w oryginalnej postaci, bez przeliczeń. Dane BLG nie są sumowane ani kopiowane do pozycji Vendor.</small>
+    }
+    <p><a href="vendor-verification">Sprawdź powiązania i rozbieżności w Weryfikacji Vendor</a></p>
+}
+
+}
+@code {
+    [Parameter,EditorRequired] public VendorProfile Profile {get;set;}=default!;
+    [Parameter] public MaterialMatchSet? Matches {get;set;}
+    [Parameter] public long RegisterId {get;set;}
+    private long ItemImportId;
+    private int Tab;
+    private VendorProfile? Loaded;
+    private RegisterExcelDetails? Excel;
+    private string? ExcelError;
+    protected override void OnParametersSet()
+    {
+        if(ReferenceEquals(Loaded,Profile))return;
+        Loaded=Profile;ItemImportId=Profile.Quantity?.CandidateImportId??0;
+        Excel=null;ExcelError=null;
+        try{Excel=RegisterBlgDetails.Read(Database,Profile,RegisterId);}catch(Exception ex){ExcelError=$"Nie można odczytać danych BLG: {ex.Message}";}
+    }
+    private static string Show(string? value)=>string.IsNullOrWhiteSpace(value)?"—":value;
+    private static string Values(IEnumerable<VendorProfileRow> rows,string key)=>Show(string.Join(" / ",rows.Select(r=>r.Get(key)).Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal)));
+    private static string Amounts(IEnumerable<VendorProfileRow> rows,string key)=>Show(string.Join(" / ",rows.Where(r=>!string.IsNullOrWhiteSpace(r.Get(key))).Select(r=>r.Get(key)+" "+Show(r.Get("CurrencyCode"))).Distinct(StringComparer.Ordinal)));
+}

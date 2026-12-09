@@ -4,7 +4,7 @@
 @inject MaterialCatalogService Catalog
 <PageTitle>Ewidencja zwrotów | BLG ARC</PageTitle>
 <div class="arc-page-heading">
-    <div><div class="arc-eyebrow">OPERACJE / EWIDENCJA CENTRALNA</div><h1>Ewidencja zwrotów Amazon</h1><p>Zapisane profile Vendor, status obsługi i historia zmian.</p></div>
+    <div><div class="arc-eyebrow">OPERACJE / EWIDENCJA CENTRALNA</div><h1>Ewidencja zwrotów Amazon</h1><p>Zwroty Amazon, produkty, dostawy i dane BLG.</p></div>
     <a class="arc-button arc-button-outline" href="vendor-profiles">Profile źródłowe</a>
 </div>
 <div class="arc-notice"><strong>Dwie niezależne warstwy</strong><span>Synchronizacja aktualizuje dane źródłowe, nie zmienia statusu obsługi ani uwag. Klucz to konto Vendor i Return ID; sprzeczne rynki lub VRET pozostają do weryfikacji. Status pracy nie potwierdza fizycznego przyjęcia, rozliczenia ani zakończenia DISPUTE.</span></div>
@@ -44,7 +44,7 @@
         <div class="table-responsive"><table class="arc-table"><thead><tr><th>VRET / Return ID</th><th>Vendor / rynek</th><th>Summary</th><th>Wariant Items</th><th>Tracking*</th><th>Dane Vendor</th><th>Obsługa</th><th></th></tr></thead><tbody>
             @foreach(var entry in List.Entries)
             {
-                <tr @key="entry.Id"><td><strong>@entry.Vret</strong><small style="display:block">@entry.ReturnId</small>@if(entry.LastSeenSyncId!=List.LastSync?.Id){<small style="display:block;color:#9a6400">Nieobecny w ostatnim przebiegu</small>}</td><td>@entry.VendorCode / @entry.Market</td><td>@(entry.Declared??"—")</td><td>@(entry.Items??"—")</td><td>@entry.TrackingCount</td><td><span class="arc-pill" style="@SourceStyle(entry.SourceStatus)">@entry.SourceStatus</span><small style="display:block">@entry.QuantityStatus</small></td><td><strong>@entry.WorkStatus</strong></td><td><button class="arc-button arc-button-outline" type="button" disabled="@Busy" @onclick="()=>Open(entry.Id)">Otwórz</button></td></tr>
+                <tr @key="entry.Id"><td><strong>@entry.Vret</strong><small style="display:block">@entry.ReturnId</small>@if(entry.LastSeenSyncId!=List.LastSync?.Id){<small style="display:block;color:#9a6400">Nieobecny w ostatnim przebiegu</small>}</td><td>@entry.VendorCode / @entry.Market</td><td>@(entry.Declared??"—")</td><td>@(entry.Items??"—")</td><td>@entry.TrackingCount</td><td><span class="arc-pill" style="@SourceStyle(entry.SourceStatus)">@entry.SourceStatus</span><small style="display:block">@entry.QuantityStatus</small></td><td><strong>@entry.WorkStatus</strong></td><td><button class="arc-button arc-button-outline" type="button" disabled="@Busy" @onclick="()=>Open(entry.Id)">Szczegóły</button></td></tr>
             }
         </tbody></table></div>
         @if(List.Entries.Count==0){<p class="arc-empty">Brak wyników. Zsynchronizuj dane lub zmień filtry.</p>}
@@ -57,12 +57,20 @@
         @if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
         @if(Message is not null){<p class="arc-feedback arc-feedback-success">@Message</p>}
         <div class="arc-page-heading"><div><h2>@detail.Entry.Vret</h2><p>Return ID: @detail.Entry.ReturnId · @detail.Entry.VendorCode · @detail.Entry.Market</p></div></div>
-        <h3>Obsługa zwrotu</h3>
+        <details style="margin:8px 0 16px"><summary class="arc-text-link"><strong>Status obsługi: @detail.Entry.WorkStatus</strong> · Edytuj / dodaj uwagę</summary>
         <label for="work-status">Status pracy</label><select class="arc-input" id="work-status" @bind="WorkStatus" disabled="@Busy">@foreach(var status in ReturnRegisterService.WorkStatuses){<option>@status</option>}</select>
         <label for="work-note" style="display:block;margin-top:12px">Nowa uwaga (dopisana do historii)</label><textarea class="arc-input" id="work-note" rows="3" maxlength="4000" @bind="Note" disabled="@Busy" placeholder="Np. oczekujemy na dokumenty, sprawdzić ilości…"></textarea>
         <button type="button" style="margin-top:10px" class="arc-button" disabled="@Busy" @onclick="Save">Zapisz status / uwagę</button>
         <button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="DiscardAndClose">Odrzuć zmiany i zamknij</button>
         <p class="arc-help">Zakończenie administracyjne jest wyłącznie statusem ręcznym. Nie oznacza potwierdzenia przyjęcia lub odzyskania środków.</p>
+        </details>
+        @if(Shown is VendorProfile current)
+        {
+            @if(VersionId!=detail.Versions[0].Id){<p style="color:#985909"><strong>Oglądasz wcześniejszą wersję Vendor.</strong> Status obsługi i Excel BLG są aktualne.</p>}
+            <RegisterOperationalDetails @key="(detail.Entry.Id, VersionId)" Profile="@current" Matches="@ProductMatches" RegisterId="@detail.Entry.Id" />
+        }
+        <div class="arc-divider"></div>
+        <details style="margin-top:16px"><summary class="arc-text-link"><strong>Historia obsługi i wersje źródłowe</strong></summary>
         <h3>Historia obsługi (ostatnie 100 wpisów)</h3>
         @if(detail.Events.Count==0){<p class="arc-empty">Brak zmian ręcznych.</p>}
         @foreach(var ev in detail.Events){<div style="padding:8px 0;border-bottom:1px solid #ddd"><small>@Local(ev.SavedUtc) · rewizja @ev.Revision</small><div><strong>@ev.OldStatus → @ev.NewStatus</strong></div>@if(!string.IsNullOrEmpty(ev.Note)){<p style="white-space:pre-wrap;overflow-wrap:anywhere">@ev.Note</p>}</div>}
@@ -71,7 +79,6 @@
         <label for="source-version">Migawka źródłowa</label><select id="source-version" class="arc-input" value="@VersionId" @onchange="ChangeVersion" disabled="@Busy">@foreach(var v in detail.Versions){<option value="@v.Id">#@v.Id · @Local(v.SavedUtc) · synchronizacja #@v.SyncId</option>}</select>
         @if(Shown is VendorProfile p)
         {
-            @if(VersionId!=detail.Versions[0].Id){<p class="arc-help"><strong>Oglądasz wcześniejszą wersję źródła.</strong> Status obsługi powyżej jest aktualny.</p>}
             <p><strong>@p.Status</strong> · @p.Quantity?.Status · Summary: @(p.Quantity?.Declared?.ToString()??"—") · Items: @(p.Quantity?.Items?.ToString()??"—")</p>
             @foreach(var note in p.Notes){<p class="arc-help">@note</p>}
             <h4>Return_Summary</h4>
@@ -85,6 +92,7 @@
             @if(p.Tracking.Count==0){<p class="arc-empty">Brak danych logistycznych.</p>}
             @foreach(var t in p.Tracking){<details><summary class="arc-text-link">@t.ShipmentId / @t.TrackingId · @t.Observations.Count obserwacji</summary>@foreach(var row in t.Observations){<div style="padding:8px 0;border-bottom:1px solid #ddd">Import #@row.ImportId · @row.FileName<br />@row.Get("Status") · @row.Get("Carrier") · wysyłka: @row.Get("DispatchDate") · oczekiwane doręczenie: @row.Get("ExpectedDeliveryDate")</div>}</details>}
         }
+        </details>
     </ArcDetailDialog>
 }
 @code {
