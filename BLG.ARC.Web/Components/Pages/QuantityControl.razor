@@ -1,0 +1,103 @@
+@page "/quantity-control"
+@using BLG.ARC.Web.Services
+@inject QuantityControlService Control
+<PageTitle>Kontrola ilości | BLG ARC</PageTitle>
+<div class="arc-page-heading">
+    <div><div class="arc-eyebrow">DANE VENDOR / KONTROLA JAKOŚCI</div><h1>Kontrola zgodności ilości</h1><p>Return_Summary kontra Return_Items, według Return ID i konta Vendor.</p></div>
+    <a class="arc-button arc-button-outline" href="business-deduplication">Deduplikacja</a>
+</div>
+<div class="arc-notice"><strong>Jeden zwrot, jedna deklarowana ilość</strong><span>Porównujemy komplet pozycji z każdego pliku Items osobno. Nie dodajemy ilości z kolejnych pobrań. Zgodność ilości nie jest jeszcze akceptacją zwrotu ani potwierdzeniem dostawy. Analiza tylko do odczytu.</span></div>
+<section class="arc-panel arc-section">
+    <button class="arc-button" type="button" disabled="@Busy" @onclick="Run">@(Busy ? "Trwa kontrola…" : "Sprawdź zgodność ilości")</button>
+    <p class="arc-help">Źródło: najnowsza próba normalizacji każdego udanego importu Items i Summary. Nie trzeba uruchamiać ponownie deduplikacji. Raporty logistyczne nie są tutaj sumowane.</p>
+    @if (Error is not null) { <div class="arc-feedback arc-feedback-error" role="alert">@Error</div> }
+</section>
+@if (Report is not null)
+{
+    <section class="arc-panel arc-section">
+        <h2>Wynik kontroli</h2><p>@Report.CheckedAt.ToString("dd.MM.yyyy HH:mm:ss") · @Report.Imports plików · @Report.Returns.Count profili Return ID + Vendor</p>
+        <div class="arc-kpi-grid">
+            @foreach(var status in Statuses.Skip(1))
+            {
+                <div class="arc-panel arc-kpi"><span>@status</span><strong>@Report.Returns.Count(x=>x.Status==status)</strong></div>
+            }
+        </div>
+        @if (Report.PendingImports > 0 || Report.UnassignedRows > 0)
+        {
+            <div role="alert" style="background:#fff4df;color:#754800;padding:12px;border-radius:8px;margin-top:12px">
+                <strong>Niepełne źródło – nie zatwierdzaj wyników jako kompletnych.</strong>
+                <p>Pliki bez aktualnej normalizacji: @Report.PendingImports. Wiersze bez klucza lub poprawnego JSON: @Report.UnassignedRows.</p>
+                @foreach(var issue in Report.ImportIssues.Take(30)) { <div>@issue</div> }
+            </div>
+        }
+        <p class="arc-help">Nie sprawdzamy jeszcze pełnego pokrycia rynków ani okresów raportowania. Brak rekordu nie oznacza anulowania zwrotu.</p>
+    </section>
+    <section class="arc-panel arc-section">
+        <h2>Profile zwrotów</h2>
+        <div class="arc-actions" style="margin-bottom:12px">
+            <label for="quantity-filter">Status</label>
+            <select id="quantity-filter" class="arc-input" value="@Filter" @onchange="ChangeFilter">
+                @foreach(var status in Statuses) { <option value="@status">@status</option> }
+            </select>
+            <label for="quantity-search">Return ID lub konto</label>
+            <input id="quantity-search" class="arc-input" placeholder="Szukaj" value="@Search" @oninput="ChangeSearch" />
+        </div>
+        <div class="arc-actions" style="margin-bottom:12px">
+            <button type="button" class="arc-button arc-button-outline" disabled="@(Offset==0)" @onclick="Previous">← Poprzednia</button>
+            <span>Wyniki @(Filtered.Count==0?0:Offset+1)–@Math.Min(Offset+PageSize,Filtered.Count) z @Filtered.Count</span>
+            <button type="button" class="arc-button arc-button-outline" disabled="@(Offset+PageSize>=Filtered.Count)" @onclick="Next">Następna →</button>
+        </div>
+        <div class="table-responsive"><table class="arc-table"><thead><tr><th>Return ID</th><th>Vendor / rynek</th><th>Summary</th><th>Zgodny wariant Items</th><th>Status</th><th>Źródła</th></tr></thead><tbody>
+            @foreach(var row in Filtered.Skip(Offset).Take(PageSize))
+            {
+                <tr>
+                    <td>@row.ReturnId</td><td>@row.VendorCode / @row.Market</td><td>@Number(row.Declared)</td><td>@Number(row.Items)</td>
+                    <td><span class="arc-pill" style="@StatusStyle(row.Status)">@row.Status</span><small style="display:block;white-space:normal;max-width:330px">@row.Note</small></td>
+                    <td><details><summary class="arc-text-link">@row.Snapshots.Count obserwacji</summary>
+                        @if(row.CandidateImportId is not null) { <p>Wariant do kontroli: import #@row.CandidateImportId</p> }
+                        @foreach(var source in row.Snapshots)
+                        {
+                            <div style="white-space:normal;border-bottom:1px solid #ddd;padding:8px 0"><strong>@source.ReportType · #@source.ImportId</strong><br />@source.FileName<br />Normalizacja #@source.NormalizationId · @source.RowCount wierszy · ilość: @Number(source.Quantity)<br />@(source.NeedsReview ? "Wymaga kontroli. " : "")@source.Note</div>
+                        }
+                    </details></td>
+                </tr>
+            }
+        </tbody></table></div>
+        @if(Filtered.Count==0) { <p class="arc-empty">Brak wyników dla wybranych filtrów.</p> }
+    </section>
+}
+@code {
+    private static readonly string[] Statuses=["Wszystkie","Zgodne","Zgodny wariant – sprawdź","Niezgodność ilości","Brak Summary","Brak Items","Do weryfikacji"];
+    private const int PageSize=50;
+    private bool Busy;
+    private string? Error;
+    private QuantityControlReport? Report;
+    private string Filter="Wszystkie", Search="";
+    private int Offset;
+    private IReadOnlyList<QuantityCheck> Filtered = [];
+    private async Task Run()
+    {
+        if(Busy) return;
+        Busy=true; Error=null; Report=null; Filtered=[]; Offset=0;
+        try { Report=await Task.Run(Control.Analyze); ApplyFilter(); }
+        catch(Exception ex) { Error=$"Nie można wykonać kontroli: {ex.Message}"; }
+        finally { Busy=false; }
+    }
+    private void ApplyFilter()
+    {
+        Offset=0;
+        Filtered=Report?.Returns.Where(x=>(Filter=="Wszystkie"||x.Status==Filter)&&
+            (x.ReturnId.Contains(Search,StringComparison.OrdinalIgnoreCase)||x.VendorCode.Contains(Search,StringComparison.OrdinalIgnoreCase))).ToArray() ?? [];
+    }
+    private void ChangeFilter(ChangeEventArgs args) { Filter=args.Value?.ToString()??"Wszystkie"; ApplyFilter(); }
+    private void ChangeSearch(ChangeEventArgs args) { Search=args.Value?.ToString()??""; ApplyFilter(); }
+    private void Previous()=>Offset=Math.Max(0,Offset-PageSize);
+    private void Next(){ if(Offset+PageSize<Filtered.Count) Offset+=PageSize; }
+    private static string Number(decimal? n)=>n?.ToString("0",System.Globalization.CultureInfo.InvariantCulture)??"—";
+    private static string StatusStyle(string status)=>status switch
+    {
+        "Zgodne"=>"background:#e8f4ef;color:#185a43",
+        "Niezgodność ilości"=>"background:#fce5e5;color:#8a2525",
+        _=>"background:#fff4df;color:#754800"
+    };
+}

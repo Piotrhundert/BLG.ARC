@@ -12,6 +12,7 @@ builder.Services.AddSingleton<VendorReportImporter>();
 builder.Services.AddSingleton<DatabaseExplorerService>();
 builder.Services.AddSingleton<DataNormalizationService>();
 builder.Services.AddSingleton<BusinessDeduplicationService>();
+builder.Services.AddSingleton<QuantityControlService>();
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();
