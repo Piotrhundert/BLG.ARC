@@ -95,6 +95,22 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
                     migration.Commit();
                 }
 
+                // ARC-012: material catalog (additive v4 -> v5).
+                if (version == 4)
+                {
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 4)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion4To5;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
+
                 if (version != ArcSchema.Version)
                     throw new InvalidOperationException($"Nieobsługiwana wersja schematu: {version}. Oczekiwano {ArcSchema.Version}. Nie zmieniono danych.");
 

@@ -1,0 +1,89 @@
+@page "/material-catalog"
+@using BLG.ARC.Web.Services
+@inject MaterialCatalogService Catalog
+<PageTitle>Kartoteka materiałowa | BLG ARC</PageTitle>
+<div class="arc-page-heading">
+    <div><div class="arc-eyebrow">OPERACJE / DANE BLG</div><h1>Kartoteka materiałowa</h1><p>Import indeksów BLG i dopasowanie produktów Vendor po dokładnym kodzie EAN.</p></div>
+    <a class="arc-button arc-button-outline" href="return-register">Ewidencja zwrotów</a>
+</div>
+<div class="arc-notice"><strong>Lokalna kartoteka, niezależna od danych Amazon</strong><span>Nowy plik tworzy wersję kartoteki. Nie zmieniamy raportów Vendor, ilości zwrotów ani statusów obsługi. Poprzednie wersje pozostają w SQLite.</span></div>
+@if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
+@if(Message is not null){<div class="arc-feedback arc-feedback-success" role="status">@Message</div>}
+<section class="arc-panel arc-section">
+    <h2>Import kartoteki BLG</h2>
+    <p>Skopiuj plik XLSX (do 25 MB) do poniższego folderu. W pierwszym wierszu wymagane są <code>symkar</code>, <code>opikar</code>, <code>kodkres</code>; <code>marka</code> jest opcjonalna.</p>
+    <label class="arc-field-label">Folder importu kartoteki</label>
+    <input class="arc-input" aria-label="Folder importu kartoteki" value="@Catalog.ImportDirectory" readonly />
+    <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Reload">Odśwież listę plików</button></div>
+    @if(Files.Count==0){<p class="arc-help">Brak plików XLSX. Skopiuj kartotekę do folderu i odśwież listę.</p>}
+    else
+    {
+        <label class="arc-field-label" for="catalog-file">Plik kartoteki</label>
+        <select id="catalog-file" class="arc-input" @bind="SelectedFile" disabled="@Busy">
+            <option value="">Wybierz plik</option>
+            @foreach(var name in Files){<option value="@name">@name</option>}
+        </select>
+    }
+    <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button" disabled="@(Busy||string.IsNullOrEmpty(SelectedFile))" @onclick="Import">@(Busy?"Trwa import…":"Importuj kartotekę")</button></div>
+    <p class="arc-help">Import obejmuje wyłącznie indeks, nazwę, kod kreskowy i markę. Stany i ceny nie są tutaj pobierane. Identyczna zawartość pliku (SHA-256) nie tworzy drugiej wersji.</p>
+</section>
+@if(Data?.Active is CatalogImport active)
+{
+    <section class="arc-panel arc-section">
+        <h2>Aktywna kartoteka #@active.Id</h2><p>@active.FileName · @active.SheetName · @Local(active.ImportedUtc)</p>
+        <div class="arc-kpi-grid">
+            <div class="arc-panel arc-kpi"><span>Wiersze kartoteki</span><strong>@active.Rows</strong></div>
+            <div class="arc-panel arc-kpi"><span>Wiersze z kodem do dopasowania</span><strong>@active.Indexed</strong></div>
+            <div class="arc-panel arc-kpi"><span>Brak kodu</span><strong>@active.Missing</strong></div>
+            <div class="arc-panel arc-kpi"><span>Nieprawidłowy kod / brak indeksu</span><strong>@active.Invalid</strong></div>
+            <div class="arc-panel arc-kpi"><span>Niejednoznaczne kody</span><strong>@Data.Ambiguous</strong></div>
+        </div>
+        <p class="arc-help">OK oznacza kod złożony wyłącznie z 8, 12, 13 lub 14 cyfr oraz niepusty indeks. Nie oznacza weryfikacji cyfry kontrolnej GS1 ani unikalnego dopasowania.</p>
+    </section>
+    <section class="arc-panel arc-section">
+        <h2>Wyszukaj materiał</h2>
+        <div class="arc-actions"><label for="cat-search">Indeks / nazwa / EAN / marka</label><input id="cat-search" class="arc-input" maxlength="250" @bind="Search" disabled="@Busy"/><label for="cat-filter">Filtr</label><select id="cat-filter" class="arc-input" @bind="Filter" disabled="@Busy">@foreach(var f in Filters){<option>@f</option>}</select><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Apply">Szukaj</button></div>
+        <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Offset==0)" @onclick="Previous">← Poprzednia</button><span>@(Data.Filtered==0?0:Offset+1)–@Math.Min(Offset+50,Data.Filtered) z @Data.Filtered</span><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Offset+50>=Data.Filtered)" @onclick="Next">Następna →</button></div>
+        <div class="table-responsive"><table class="arc-table"><thead><tr><th>Indeks BLG</th><th>Nazwa</th><th>Marka</th><th>Kod źródłowy</th><th>Status kodu</th><th>Wiersz</th></tr></thead><tbody>
+            @foreach(var row in Data.Rows){<tr><td><strong>@row.Code</strong></td><td>@row.Name</td><td>@row.Brand</td><td>@row.RawBarcode</td><td>@row.Status</td><td>@row.RowNumber</td></tr>}
+        </tbody></table></div>
+        @if(Data.Rows.Count==0){<p class="arc-empty">Brak wyników.</p>}
+    </section>
+    <section class="arc-panel arc-section"><h2>Historia importów (ostatnie 30)</h2><div class="table-responsive"><table class="arc-table"><thead><tr><th>Wersja</th><th>Plik</th><th>Data importu</th><th>Wiersze</th><th>Status</th></tr></thead><tbody>@foreach(var item in Data.History){<tr><td>#@item.Id</td><td>@item.FileName</td><td>@Local(item.ImportedUtc)</td><td>@item.Rows</td><td>@(item.Id==active.Id?"Aktywna":"Archiwalna")</td></tr>}</tbody></table></div></section>
+}
+else if(Data is not null){<div class="arc-empty">Brak kartoteki. Zaimportuj plik BLG.</div>}
+@code {
+    private static readonly string[] Filters=["Wszystkie","OK","Brak","Nieprawidłowy","Niejednoznaczny"];
+    private IReadOnlyList<string> Files=[];
+    private string SelectedFile="";
+    private int Offset;
+    private bool Busy;
+    private string? Error,Message;
+    private string Search="",Filter="Wszystkie",AppliedSearch="",AppliedFilter="Wszystkie";
+    private CatalogPage? Data;
+    protected override void OnInitialized()=>Reload();
+    private void Reload()
+    {
+        Error=null;
+        try{Files=Catalog.ListLocalFiles();if(!Files.Contains(SelectedFile,StringComparer.Ordinal))SelectedFile=Files.Count==1?Files[0]:"";}
+        catch(Exception ex){Files=[];SelectedFile="";Error=$"Nie można odczytać folderu: {ex.Message}";}
+        try{Load();}catch(Exception ex){Data=null;Error=$"Nie można odczytać kartoteki: {ex.Message}";}
+    }
+    private void Load(){Data=Catalog.Read(AppliedSearch,AppliedFilter,Offset);if(Offset>0&&Data.Rows.Count==0){Offset=0;Data=Catalog.Read(AppliedSearch,AppliedFilter,Offset);}}
+    private void Apply(){AppliedSearch=Search;AppliedFilter=Filter;Offset=0;Reload();}
+    private void Previous(){Offset=Math.Max(0,Offset-50);Reload();}
+    private void Next(){Offset+=50;Reload();}
+    private async Task Import()
+    {
+        if(Busy||string.IsNullOrEmpty(SelectedFile))return;var file=SelectedFile;Busy=true;Error=null;Message=null;
+        try
+        {
+            var result=await Task.Run(()=>Catalog.ImportLocal(file));
+            Message=result.Duplicate?$"Ten sam plik był już importowany jako wersja #{result.Import.Id}. Aktywnej wersji nie zmieniono.":$"Zapisano kartotekę #{result.Import.Id}: {result.Import.Rows} wierszy.";
+            Search=AppliedSearch="";Filter=AppliedFilter="Wszystkie";Offset=0;Load();
+        }
+        catch(Exception ex){Error=$"Import kartoteki: {ex.Message}";}
+        finally{Busy=false;}
+    }
+    private static string Local(string text)=>DateTimeOffset.TryParse(text,out var date)?date.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss"):text;
+}

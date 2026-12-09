@@ -15,6 +15,7 @@ builder.Services.AddSingleton<BusinessDeduplicationService>();
 builder.Services.AddSingleton<QuantityControlService>();
 builder.Services.AddSingleton<VendorProfileService>();
 builder.Services.AddSingleton<ReturnRegisterService>();
+builder.Services.AddSingleton<MaterialCatalogService>();
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();

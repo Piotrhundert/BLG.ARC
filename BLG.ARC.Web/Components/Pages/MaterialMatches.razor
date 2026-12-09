@@ -1,0 +1,46 @@
+@using BLG.ARC.Web.Services
+@inject MaterialCatalogService Catalog
+<h4>Dopasowanie do kartoteki BLG</h4>
+@if(Error is not null){<p class="arc-error-text">@Error</p>}
+else if(Result is not null)
+{
+    @if(Result.Active is null){<p class="arc-help">Brak kartoteki. <a href="material-catalog">Zaimportuj kartotekę BLG</a>.</p>}
+    else
+    {
+        <p class="arc-help">Kartoteka #@Result.Active.Id · @Result.Active.FileName. Dopasowanie według aktualnej kartoteki, również przy podglądzie wcześniejszej wersji Vendor. Dane źródłowe i ilości pozostają bez zmian.</p>
+        @if(Products.Count==0){<p class="arc-empty">Brak produktów Vendor do dopasowania.</p>}
+        else
+        {
+            <div class="table-responsive"><table class="arc-table"><thead><tr><th>EAN</th><th>Produkt Vendor</th><th>Status</th><th>Indeks i nazwa BLG</th></tr></thead><tbody>
+            @foreach(var product in Products)
+            {
+                var match=Result.Matches[product.Ean];
+                <tr><td>@(product.Ean.Length==0?"—":product.Ean)</td><td>@product.Name</td><td><span class="arc-pill">@match.Status</span></td><td>
+                    @if(match.Candidates.Count==0){<span>—</span>}
+                    @foreach(var candidate in match.Candidates.Take(20)){<div><strong>@candidate.Code</strong> · @candidate.Name @if(candidate.Brand.Length>0){<small> · @candidate.Brand</small>}</div>}
+                    @if(match.Candidates.Count>20){<small>Oraz @(match.Candidates.Count-20) kolejnych kandydatów.</small>}
+                </td></tr>
+            }
+            </tbody></table></div>
+            <p class="arc-help">Lista unikalnych par EAN / nazwa z wszystkich wariantów Items. Nie sumuje produktów. Niejednoznaczne dopasowanie nie wybiera automatycznie indeksu.</p>
+        }
+    }
+}
+<button type="button" class="arc-button arc-button-outline" @onclick="Reload">Odśwież dopasowania</button>
+@code {
+    [Parameter,EditorRequired] public VendorProfile Profile {get;set;}=default!;
+    private MaterialMatchSet? Result;
+    private string? Error;
+    private IReadOnlyList<(string Ean,string Name)> Products=[];
+    protected override void OnParametersSet()=>Reload();
+    private void Reload()
+    {
+        Error=null;Result=null;
+        try
+        {
+            Products=Profile.Items.SelectMany(s=>s.Rows).Select(r=>(Ean:r.Get("EAN").Trim(),Name:r.Get("Product").Trim())).Distinct().OrderBy(r=>r.Ean,StringComparer.Ordinal).ThenBy(r=>r.Name,StringComparer.Ordinal).ToArray();
+            Result=Catalog.Match(Products.Select(x=>x.Ean));
+        }
+        catch(Exception ex){Error=$"Nie można dopasować kartoteki: {ex.Message}";}
+    }
+}

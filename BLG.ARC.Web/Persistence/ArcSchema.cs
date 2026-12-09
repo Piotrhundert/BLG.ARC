@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Persistence;
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
 internal static class ArcSchema
 {
-    public const int Version = 4;
+    public const int Version = 5;
 
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
@@ -178,5 +178,37 @@ internal static class ArcSchema
         );
         CREATE INDEX IX_RegisterWorkEvents_Register ON RegisterWorkEvents(RegisterId,Id DESC);
         PRAGMA user_version=4;
+        """;
+    // ARC-012: immutable local material-catalog snapshots, independent of Vendor data.
+    public const string UpgradeVersion4To5 = """
+        CREATE TABLE MaterialCatalogImports (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            FileName TEXT NOT NULL,
+            Sha256 TEXT NOT NULL UNIQUE CHECK(length(Sha256)=64),
+            ImportedUtc TEXT NOT NULL,
+            SheetName TEXT NOT NULL,
+            RowCount INTEGER NOT NULL CHECK(RowCount>=0),
+            IndexedCount INTEGER NOT NULL CHECK(IndexedCount>=0),
+            MissingCount INTEGER NOT NULL CHECK(MissingCount>=0),
+            InvalidCount INTEGER NOT NULL CHECK(InvalidCount>=0),
+            CHECK(RowCount=IndexedCount+MissingCount+InvalidCount)
+        );
+        CREATE TABLE MaterialCatalogRows (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ImportId INTEGER NOT NULL REFERENCES MaterialCatalogImports(Id) ON DELETE RESTRICT,
+            RowNumber INTEGER NOT NULL CHECK(RowNumber>1),
+            MaterialCode TEXT NOT NULL,
+            MaterialName TEXT NOT NULL,
+            Brand TEXT NOT NULL,
+            RawBarcode TEXT NOT NULL,
+            Barcode TEXT NULL,
+            BarcodeStatus TEXT NOT NULL CHECK(BarcodeStatus IN ('OK','Brak','Nieprawidłowy')),
+            SearchText TEXT NOT NULL,
+            UNIQUE(ImportId,RowNumber),
+            CHECK((BarcodeStatus='OK' AND Barcode IS NOT NULL AND length(MaterialCode)>0) OR (BarcodeStatus<>'OK' AND Barcode IS NULL))
+        );
+        CREATE INDEX IX_MaterialCatalogRows_Barcode ON MaterialCatalogRows(ImportId,Barcode);
+        CREATE INDEX IX_MaterialCatalogRows_Code ON MaterialCatalogRows(ImportId,MaterialCode);
+        PRAGMA user_version=5;
         """;
 }
