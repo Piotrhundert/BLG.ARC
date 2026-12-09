@@ -48,7 +48,7 @@
         @if(Data.Rows.Count==0){<div class="arc-empty">Brak wyników dla filtra.</div>}
         @if(Detail is not null)
         {
-            <div class="arc-panel" style="margin-top:16px"><div class="arc-actions"><h3>Wiersz źródłowy @Detail.RowNumber</h3><button type="button" class="arc-button arc-button-outline" @onclick="() => { Detail = null; }">Zamknij</button></div><p>Ostrzeżenia: @Detail.WarningsJson</p><pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:450px;overflow:auto">@Pretty(Detail.RawJson)</pre></div>
+            <ArcDetailDialog Title="Szczegóły wiersza BLG" OnClose="() => { Detail = null; }"><h3>Wiersz źródłowy @Detail.RowNumber</h3><p>Ostrzeżenia: @Detail.WarningsJson</p><pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:450px;overflow:auto">@Pretty(Detail.RawJson)</pre></ArcDetailDialog>
         }
     </section>
     <section class="arc-panel arc-section"><h2>Historia importów (ostatnie 30)</h2><div class="table-responsive"><table class="arc-table"><thead><tr><th>Wersja</th><th>Plik</th><th>Import</th><th>Wiersze</th><th>Do weryfikacji</th><th>Status</th></tr></thead><tbody>@foreach(var item in Data.History){<tr><td>#@item.Id</td><td>@item.FileName</td><td>@Local(item.ImportedUtc)</td><td>@item.Rows</td><td>@item.Review</td><td>@(item.Id==active.Id?"Aktywna":"Archiwalna")</td></tr>}</tbody></table></div></section>

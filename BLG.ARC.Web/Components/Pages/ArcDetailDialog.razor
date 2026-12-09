@@ -1,0 +1,18 @@
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+<dialog @ref="Element" class="arc-detail-dialog" aria-labelledby="@TitleId">
+    <div class="arc-detail-header"><h2 id="@TitleId">@Title</h2><button type="button" data-arc-dialog-close class="arc-button arc-button-outline" disabled="@Busy" @onclick="Close">Zamknij ×</button></div>
+    <div class="arc-detail-body">@ChildContent</div>
+</dialog>
+@code {
+    [Parameter] public string Title {get;set;}="Szczegóły";
+    [Parameter] public RenderFragment? ChildContent {get;set;}
+    [Parameter] public EventCallback OnClose {get;set;}
+    [Parameter] public bool Busy {get;set;}
+    private string TitleId="arc-detail-"+Guid.NewGuid().ToString("N");
+    private ElementReference Element;private IJSObjectReference? module;
+    protected override async Task OnAfterRenderAsync(bool firstRender){if(firstRender){module=await JS.InvokeAsync<IJSObjectReference>("import","./arc-dialog.js");await module.InvokeVoidAsync("openDialog",Element);}}
+    private async Task Close(){if(Busy)return;await OnClose.InvokeAsync();}
+    public async ValueTask DisposeAsync(){if(module is not null){try{await module.DisposeAsync();}catch(JSDisconnectedException){}}}
+}

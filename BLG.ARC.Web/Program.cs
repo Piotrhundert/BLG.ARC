@@ -6,7 +6,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
+builder.Services.AddSingleton<ArcStorageService>();
 builder.Services.AddSingleton<ImportFolderService>();
+builder.Services.AddSingleton<VendorImportPipeline>();
 builder.Services.AddSingleton<ArcDatabaseService>();
 builder.Services.AddSingleton<VendorReportImporter>();
 builder.Services.AddSingleton<DatabaseExplorerService>();
@@ -21,6 +23,8 @@ builder.Services.AddSingleton<VendorComparisonService>();
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();
+// Resolve before serving requests: apply pending paths while no import can run.
+_ = app.Services.GetRequiredService<ArcStorageService>();
 
 // ARC is a local development prototype without authentication.
 app.Use(async (context, next) =>

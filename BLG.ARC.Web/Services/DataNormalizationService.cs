@@ -24,19 +24,30 @@ public sealed class DataNormalizationService(ArcDatabaseService database, ILogge
     private static readonly HashSet<string> KnownMarkets = new(StringComparer.OrdinalIgnoreCase)
         { "DE", "FR", "BE", "SE", "NL", "PL", "UK", "ES", "IT" };
 
-    // Confirmed by the uploaded Return_Summary samples, where Marketplace and Vendor code occur together.
-    // UK was not present in the supplied sample and is intentionally not guessed.
-    private static readonly IReadOnlyDictionary<string, string> VendorMarkets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    public sealed record VendorMarketObservation(string Code,string Market,string Status);
+
+    private static IReadOnlyList<VendorMarketObservation> MarketObservations(SqliteConnection connection)
     {
-        ["3J1YM"] = "DE",
-        ["9T736"] = "BE",
-        ["7J5B3"] = "ES",
-        ["HQ5DT"] = "FR",
-        ["B95A7"] = "IT",
-        ["IR5DV"] = "NL",
-        ["OF6KT"] = "SE",
-        ["XW5PL"] = "PL"
-    };
+        using var command=connection.CreateCommand();
+        command.CommandText="""
+            SELECT UPPER(TRIM(CAST(json_extract(r.NormalizedJson,'$.VendorCode') AS TEXT))),
+                   UPPER(TRIM(CAST(json_extract(r.NormalizedJson,'$.Marketplace') AS TEXT)))
+            FROM ImportRuns i JOIN NormalizationRuns n ON n.Id=(SELECT MAX(n2.Id) FROM NormalizationRuns n2
+                WHERE n2.ImportRunId=i.Id AND n2.ReportType=i.ReportType)
+            JOIN NormalizedReportRows r ON r.NormalizationRunId=n.Id AND r.ReportType=i.ReportType
+            WHERE i.Status='Imported' AND i.ReportType='Return_Summary' AND n.Status IN ('Completed','NeedsReview')
+              AND json_type(r.NormalizedJson,'$.VendorCode')='text' AND json_type(r.NormalizedJson,'$.Marketplace')='text'
+            GROUP BY 1,2 ORDER BY 1,2;
+            """;
+        using var reader=command.ExecuteReader();
+        var pairs=new List<(string Code,string Market)>();
+        while(reader.Read()){var code=reader.GetString(0);var market=reader.GetString(1);if(code.Length>0&&market.Length>0)pairs.Add((code,market));}
+        return pairs.GroupBy(x=>x.Code,StringComparer.OrdinalIgnoreCase).SelectMany(g=>g.Select(x=>new VendorMarketObservation(x.Code,x.Market,
+            g.Count()!=1?"Konflikt rynków":KnownMarkets.Contains(x.Market)?"Potwierdzony":"Nieznany rynek"))).ToArray();
+    }
+    public IReadOnlyList<VendorMarketObservation> ReadMarketObservations(){using var c=OpenChecked();return MarketObservations(c);}
+    private static IReadOnlyDictionary<string,string> ReadVendorMarkets(SqliteConnection c)=>MarketObservations(c)
+        .Where(x=>x.Status=="Potwierdzony").ToDictionary(x=>x.Code,x=>x.Market,StringComparer.OrdinalIgnoreCase);
 
     private sealed record FieldDefinition(string Key, string Kind, string[] Aliases);
     private sealed record RawCell(string Type, string Value, string? Format);
@@ -59,7 +70,7 @@ public sealed class DataNormalizationService(ArcDatabaseService database, ILogge
         ["ShipmentsSummary"] = ["ShipmentId", "TrackingId", "Status", "ExpectedDeliveryDate", "Quantity", "VendorCode", "DispatchDate", "ReturnId"]
     };
 
-    public IReadOnlyList<NormalizationResult> NormalizeAll(string reportType)
+    public IReadOnlyList<NormalizationResult> NormalizeAll(string reportType, bool pendingOnly = false)
     {
         if (!VendorReportImporter.Supports(reportType))
             throw new ArgumentException("Nieobsługiwany typ raportu.", nameof(reportType));
@@ -71,15 +82,23 @@ public sealed class DataNormalizationService(ArcDatabaseService database, ILogge
         var imports = new List<(long Id, string FileName)>();
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT Id,FileName FROM ImportRuns WHERE ReportType=$type AND Status='Imported' ORDER BY Id;";
+            command.CommandText = """
+                SELECT i.Id,i.FileName FROM ImportRuns i
+                WHERE i.ReportType=$type AND i.Status='Imported'
+                AND ($pending=0 OR COALESCE((SELECT n.Status FROM NormalizationRuns n
+                    WHERE n.ImportRunId=i.Id AND n.ReportType=i.ReportType ORDER BY n.Id DESC LIMIT 1),'Failed')='Failed')
+                ORDER BY i.Id;
+                """;
+            command.Parameters.AddWithValue("$pending", pendingOnly ? 1 : 0);
             command.Parameters.AddWithValue("$type", reportType);
             using var reader = command.ExecuteReader();
             while (reader.Read()) imports.Add((reader.GetInt64(0), reader.GetString(1)));
         }
 
+        var vendorMarkets = ReadVendorMarkets(connection);
         var results = new List<NormalizationResult>();
         foreach (var item in imports)
-            results.Add(NormalizeOne(connection, item.Id, item.FileName, reportType));
+            results.Add(NormalizeOne(connection, item.Id, item.FileName, reportType, vendorMarkets));
         return results;
     }
 
@@ -133,7 +152,7 @@ public sealed class DataNormalizationService(ArcDatabaseService database, ILogge
         return rows;
     }
 
-    private NormalizationResult NormalizeOne(SqliteConnection connection, long importRunId, string fileName, string reportType)
+    private NormalizationResult NormalizeOne(SqliteConnection connection, long importRunId, string fileName, string reportType, IReadOnlyDictionary<string,string> vendorMarkets)
     {
         var started = UtcNow();
         try
@@ -191,7 +210,7 @@ public sealed class DataNormalizationService(ArcDatabaseService database, ILogge
                         normalized[definition.Key] = value;
                     }
 
-                    var market = ResolveMarket(normalized, rowWarnings, out var marketSource);
+                    var market = ResolveMarket(normalized, vendorMarkets, rowWarnings, out var marketSource);
                     normalized["Market"] = market;
                     normalized["_MarketSource"] = marketSource;
                     normalized["_Source"] = new { Sheet = sheet.Name, RowNumber = sourceRow.RowNumber };
@@ -465,19 +484,20 @@ public sealed class DataNormalizationService(ArcDatabaseService database, ILogge
     }
 
     private static string? ResolveMarket(IReadOnlyDictionary<string, object?> fields,
-        List<string> warnings, out string source)
+        IReadOnlyDictionary<string,string> vendorMarkets, List<string> warnings, out string source)
     {
         var direct = fields.TryGetValue("Marketplace", out var marketplace) ? marketplace as string : null;
         if (!string.IsNullOrWhiteSpace(direct))
         {
             var market = direct.Trim().ToUpperInvariant();
             source = "Marketplace";
-            if (!KnownMarkets.Contains(market)) warnings.Add($"Marketplace: nieznany kod rynku '{Short(market)}'.");
+            if (!KnownMarkets.Contains(market)){warnings.Add($"Marketplace: nieznany kod rynku '{Short(market)}'.");return null;}
             return market;
         }
 
+        if(fields.ContainsKey("Marketplace")){source="Unavailable";warnings.Add("Brak jawnego rynku w Return_Summary.");return null;}
         var vendor = fields.TryGetValue("VendorCode", out var code) ? code as string : null;
-        if (!string.IsNullOrWhiteSpace(vendor) && VendorMarkets.TryGetValue(vendor.Trim(), out var mapped))
+        if (!string.IsNullOrWhiteSpace(vendor) && vendorMarkets.TryGetValue(vendor.Trim(), out var mapped))
         {
             source = "VendorCodeMap";
             return mapped;

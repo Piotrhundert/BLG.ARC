@@ -1,6 +1,7 @@
 @page "/vendor-profiles"
 @using BLG.ARC.Web.Services
 @inject VendorProfileService Profiles
+@inject MaterialCatalogService Catalog
 <PageTitle>Profile Vendor | BLG ARC</PageTitle>
 <div class="arc-page-heading">
     <div><div class="arc-eyebrow">OPERACJE / AMAZON VENDOR</div><h1>Profile zwrotów Vendor</h1><p>Wspólny podgląd deklaracji, produktów i przesyłek.</p></div>
@@ -57,8 +58,8 @@
 @if(Selected is not null)
 {
     var p=Selected;
-    <section class="arc-panel arc-section" @key="p">
-        <div class="arc-page-heading"><div><h2>@p.Vret</h2><p>Return ID: @p.ReturnId · @p.VendorCode · @p.Market</p></div><button class="arc-button arc-button-outline" type="button" @onclick="Close">Zamknij</button></div>
+    <ArcDetailDialog Title="Profil zwrotu Vendor" OnClose="Close" Busy="@Busy">
+        <div class="arc-page-heading"><div><h2>@p.Vret</h2><p>Return ID: @p.ReturnId · @p.VendorCode · @p.Market</p></div></div>
         <h3>Kontrola spójności</h3>
         <p><strong>@p.Status</strong> · Summary: @Number(p.Quantity?.Declared) · wariant Items: @Number(p.Quantity?.Items)</p>
         @foreach(var note in p.Notes){<p class="arc-help">@note</p>}
@@ -85,8 +86,8 @@
             var items=p.Items.FirstOrDefault(x=>x.ImportId==SelectedItemsId);
             @if(items is not null)
             {
-                <div class="table-responsive"><table class="arc-table"><thead><tr><th>EAN / ASIN</th><th>Produkt</th><th>PO</th><th>Ilość</th><th>Cena jednostkowa</th><th>Tracking</th><th>Źródło</th></tr></thead><tbody>
-                    @foreach(var row in items.Rows){<tr><td>@row.Get("EAN")<small style="display:block">@row.Get("ASIN")</small></td><td>@row.Get("Product")</td><td>@row.Get("PurchaseOrder")</td><td>@row.Get("Quantity")</td><td>@row.Get("CostPerUnit") @row.Get("CurrencyCode")</td><td>@row.Get("TrackingNumber")</td><td>#@row.SourceRowId · @row.Validation</td></tr>}
+                <div class="table-responsive"><table class="arc-table"><thead><tr><th>EAN / ASIN</th><th>Produkt BLG</th><th>PO</th><th>Ilość</th><th>Cena jednostkowa</th><th>Tracking</th><th>Źródło</th></tr></thead><tbody>
+                    @foreach(var row in items.Rows){<tr><td>@row.Get("EAN")<small style="display:block">@row.Get("ASIN")</small></td><td><CatalogProductName Ean="@(row.Get("EAN"))" AmazonName="@(row.Get("Product"))" Matches="@ProductMatches" /></td><td>@row.Get("PurchaseOrder")</td><td>@row.Get("Quantity")</td><td>@row.Get("CostPerUnit") @row.Get("CurrencyCode")</td><td>@row.Get("TrackingNumber")</td><td>#@row.SourceRowId · @row.Validation</td></tr>}
                 </tbody></table></div>
             }
         }
@@ -101,9 +102,17 @@
                 </details></td></tr>}
             </tbody></table></div>
         }
-    </section>
+    </ArcDetailDialog>
 }
 @code {
+    private MaterialMatchSet? ProductMatches;
+    private void LoadProductNames(IEnumerable<string> eans)
+    {
+        ProductMatches = null;
+        try { ProductMatches = Catalog.Match(eans); }
+        catch (Exception) { /* Display the original Amazon name if the catalog is unavailable. */ }
+    }
+
     private const int PageSize=50;
     private bool Busy;
     private string? Error;
@@ -134,8 +143,8 @@
     private void FilterChanged(ChangeEventArgs e){Filter=e.Value?.ToString()??"Wszystkie";ApplyFilter();}
     private void Previous(){Offset=Math.Max(0,Offset-PageSize);Selected=null;}
     private void Next(){if(Offset+PageSize<Filtered.Count){Offset+=PageSize;Selected=null;}}
-    private void Open(VendorProfile p){Selected=p;SelectedItemsId=p.Quantity?.CandidateImportId??p.Items.FirstOrDefault()?.ImportId??0;}
-    private void Close()=>Selected=null;
+    private void Open(VendorProfile p){LoadProductNames(p.Items.SelectMany(x=>x.Rows).Select(x=>x.Get("EAN")));Selected=p;SelectedItemsId=p.Quantity?.CandidateImportId??p.Items.FirstOrDefault()?.ImportId??0;}
+    private void Close(){Selected=null;ProductMatches=null;}
     private void ChooseItems(ChangeEventArgs e){if(long.TryParse(e.Value?.ToString(),out var id)&&Selected?.Items.Any(x=>x.ImportId==id)==true)SelectedItemsId=id;}
     private static string Number(decimal? n)=>n?.ToString("G29",System.Globalization.CultureInfo.InvariantCulture)??"—";
     private static string Style(string status)=>status=="Powiązany"?"background:#e8f4ef;color:#185a43":"background:#fff4df;color:#754800";

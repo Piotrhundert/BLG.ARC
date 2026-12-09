@@ -53,25 +53,27 @@
                 <tr>
                     <td>@row.ReturnId</td><td>@row.VendorCode / @row.Market</td><td>@Number(row.Declared)</td><td>@Number(row.Items)</td>
                     <td><span class="arc-pill" style="@StatusStyle(row.Status)">@row.Status</span><small style="display:block;white-space:normal;max-width:330px">@row.Note</small></td>
-                    <td><details><summary class="arc-text-link">@row.Snapshots.Count obserwacji</summary>
-                        @if(row.CandidateImportId is not null) { <p>Wariant do kontroli: import #@row.CandidateImportId</p> }
-                        @foreach(var source in row.Snapshots)
-                        {
-                            <div style="white-space:normal;border-bottom:1px solid #ddd;padding:8px 0"><strong>@source.ReportType · #@source.ImportId</strong><br />@source.FileName<br />Normalizacja #@source.NormalizationId · @source.RowCount wierszy · ilość: @Number(source.Quantity)<br />@(source.NeedsReview ? "Wymaga kontroli. " : "")@source.Note</div>
-                        }
-                    </details></td>
+                    <td><button class="arc-button arc-button-outline" type="button" @onclick="() => { Detail = row; }">Szczegóły (@row.Snapshots.Count)</button></td>
                 </tr>
             }
         </tbody></table></div>
         @if(Filtered.Count==0) { <p class="arc-empty">Brak wyników dla wybranych filtrów.</p> }
     </section>
 }
+@if(Detail is QuantityCheck detail){<ArcDetailDialog Title="Źródła kontroli ilości" OnClose="() => { Detail = null; }">
+                        @if(detail.CandidateImportId is not null) { <p>Wariant do kontroli: import #@detail.CandidateImportId</p> }
+                        @foreach(var source in detail.Snapshots)
+                        {
+                            <div style="white-space:normal;border-bottom:1px solid #ddd;padding:8px 0"><strong>@source.ReportType · #@source.ImportId</strong><br />@source.FileName<br />Normalizacja #@source.NormalizationId · @source.RowCount wierszy · ilość: @Number(source.Quantity)<br />@(source.NeedsReview ? "Wymaga kontroli. " : "")@source.Note</div>
+                        }
+                    </ArcDetailDialog>}
 @code {
     private static readonly string[] Statuses=["Wszystkie","Zgodne","Zgodny wariant – sprawdź","Niezgodność ilości","Brak Summary","Brak Items","Do weryfikacji"];
     private const int PageSize=50;
     private bool Busy;
     private string? Error;
     private QuantityControlReport? Report;
+    private QuantityCheck? Detail;
     private string Filter="Wszystkie", Search="";
     private int Offset;
     private IReadOnlyList<QuantityCheck> Filtered = [];

@@ -83,15 +83,7 @@
                                 <td>@(item.QuantityTotal ?? "—")</td>
                                 <td>@(item.PreviousQuantity ?? "—")</td>
                                 <td>
-                                    <details>
-                                        <summary class="arc-text-link">Podgląd</summary>
-                                        <strong>Klucz biznesowy</strong>
-                                        <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere">@item.BusinessKey</pre>
-                                        <strong>Informacje o dopasowaniu</strong>
-                                        <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto">@item.DetailsJson</pre>
-                                        <strong>Dane po grupowaniu</strong>
-                                        <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto">@item.AggregatedJson</pre>
-                                    </details>
+                                    <button class="arc-button arc-button-outline" type="button" @onclick="() => { Detail = item; }">Szczegóły</button>
                                 </td>
                             </tr>
                         }
@@ -137,12 +129,21 @@
     }
 </section>
 
+@if(Detail is DeduplicationResultPreview detail){<ArcDetailDialog Title="Pozycja deduplikacji" OnClose="() => { Detail = null; }">
+                                        <strong>Klucz biznesowy</strong>
+                                        <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere">@detail.BusinessKey</pre>
+                                        <strong>Informacje o dopasowaniu</strong>
+                                        <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto">@detail.DetailsJson</pre>
+                                        <strong>Dane po grupowaniu</strong>
+                                        <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto">@detail.AggregatedJson</pre>
+                                    </ArcDetailDialog>}
 @code {
     private string SelectedReport = "Return_Items";
     private bool Busy;
     private string? Error;
     private string? Notice;
     private DeduplicationRunSummary? SelectedRun;
+    private DeduplicationResultPreview? Detail;
     private IReadOnlyList<DeduplicationRunSummary> History = Array.Empty<DeduplicationRunSummary>();
     private IReadOnlyList<DeduplicationResultPreview> Results = Array.Empty<DeduplicationResultPreview>();
 

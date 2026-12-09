@@ -25,6 +25,7 @@ public sealed class QuantityControlService(ArcDatabaseService database)
 
     public QuantityControlReport Analyze()
     {
+        var state=database.Read();if(!state.IsReady)throw new InvalidOperationException(state.Error);
         var builder = new SqliteConnectionStringBuilder(database.GetConnectionString())
             { Mode = SqliteOpenMode.ReadOnly };
         using var connection = new SqliteConnection(builder.ToString());

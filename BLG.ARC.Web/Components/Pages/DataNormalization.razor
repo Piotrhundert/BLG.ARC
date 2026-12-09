@@ -76,10 +76,10 @@
 
 @if (SelectedRunId is not null)
 {
-    <section class="arc-panel arc-section">
+    <ArcDetailDialog Title="Szczegóły normalizacji" OnClose="CloseDetails" Busy="@Busy">
         <div class="arc-page-heading" style="margin-bottom:12px">
             <div><h2>Szczegóły normalizacji #@SelectedRunId</h2><p>Mapowanie nagłówków i podgląd pierwszych 25 znormalizowanych wierszy.</p></div>
-            <button type="button" class="arc-button arc-button-outline" @onclick="CloseDetails">Zamknij</button>
+            
         </div>
         @if (HeaderMapJson is not null)
         {
@@ -110,34 +110,19 @@
                 }
             }
         }
-    </section>
+    </ArcDetailDialog>
 }
 
 <section class="arc-panel arc-section">
     <h2>Mapowanie Vendor code → rynek</h2>
-    <p>Mapowanie zostało odczytane z przesłanych raportów Return_Summary, w których Vendor code występuje razem z Marketplace. Nie dopisujemy kodu UK bez potwierdzonego przykładu.</p>
-    <div class="table-responsive">
-        <table class="arc-table">
-            <thead><tr><th>Vendor code</th><th>Rynek</th><th>Źródło</th></tr></thead>
-            <tbody>
-                @foreach (var item in VendorMarketRows)
-                {
-                    <tr><td><strong>@item.Code</strong></td><td>@item.Market</td><td>Potwierdzony w dostarczonym Return_Summary</td></tr>
-                }
-                <tr><td>—</td><td>UK</td><td>Brak kodu w dostarczonej próbce – nie skonfigurowano</td></tr>
-            </tbody>
-        </table>
-    </div>
+    <p>Mapowanie powstaje z lokalnych, aktualnych normalizacji Return_Summary. Brak lub konflikt rynku nie jest rozstrzygany automatycznie. W razie potrzeby ponownie znormalizuj Summary, potem Items i Shipments.</p>
+    @if(VendorMarketRows.Count==0){<p class="arc-empty">Brak potwierdzonych obserwacji.</p>}
+    <div class="table-responsive"><table class="arc-table"><thead><tr><th>Vendor code</th><th>Rynek</th><th>Status</th></tr></thead><tbody>
+    @foreach(var item in VendorMarketRows){<tr><td>@item.Code</td><td>@item.Market</td><td>@item.Status</td></tr>}
+    </tbody></table></div>
 </section>
-
 @code {
-    private sealed record VendorMarketRow(string Code, string Market);
-    private static readonly VendorMarketRow[] VendorMarketRows =
-    [
-        new("3J1YM", "DE"), new("9T736", "BE"), new("7J5B3", "ES"), new("HQ5DT", "FR"),
-        new("B95A7", "IT"), new("IR5DV", "NL"), new("OF6KT", "SE"), new("XW5PL", "PL")
-    ];
-
+    private IReadOnlyList<DataNormalizationService.VendorMarketObservation> VendorMarketRows=[];
     private string SelectedReport = "Return_Items";
     private bool Busy;
     private bool HadFailures;
@@ -182,7 +167,7 @@
     private void Refresh()
     {
         Error = null;
-        try { History = Normalizer.ReadHistory(SelectedReport); }
+        try { History = Normalizer.ReadHistory(SelectedReport); VendorMarketRows = Normalizer.ReadMarketObservations(); }
         catch (Exception ex) { History = Array.Empty<NormalizationResult>(); Error = $"Nie można odczytać historii normalizacji: {ex.Message}"; }
     }
 

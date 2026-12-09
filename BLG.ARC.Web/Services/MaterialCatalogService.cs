@@ -15,7 +15,7 @@ public sealed record MaterialMatchSet(CatalogImport? Active,IReadOnlyDictionary<
 
 // Immutable per-file catalog snapshots. Only the newest successful distinct import is active.
 // This does not update the source workbook, Vendor snapshots, quantities or work statuses.
-public sealed class MaterialCatalogService(ArcDatabaseService database)
+public sealed class MaterialCatalogService(ArcDatabaseService database, ArcStorageService storage)
 {
     public const int MaxBytes=25*1024*1024;
     private const int MaxRows=250000;
@@ -94,7 +94,7 @@ public sealed class MaterialCatalogService(ArcDatabaseService database)
         return(selected,rows);
     }
     // ARC-012.1: local folder import. The workbook never travels via the Blazor circuit.
-    public string ImportDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BLG.ARC", "CatalogImport");
+    public string ImportDirectory => storage.Active.Catalog;
     private string EnsureImportDirectory()
     {
         if(string.IsNullOrWhiteSpace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)))

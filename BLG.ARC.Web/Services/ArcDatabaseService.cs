@@ -9,11 +9,13 @@ public sealed record DatabaseStatus(string Path, bool IsReady, int? SchemaVersio
     DateTimeOffset CheckedAt, string? Integrity, string? Error);
 
 // Single-process local prototype; each DB operation uses its own short-lived connection/context.
-public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<ArcDatabaseService> logger)
+public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<ArcDatabaseService> logger, ArcStorageService storage)
 {
     private readonly object _gate = new();
+    private volatile bool _databaseEstablished = File.Exists(storage.Active.DatabaseFile);
     private readonly string _contentRoot = environment.ContentRootPath;
-    public string DatabasePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BLG.ARC", "Data", "arc.sqlite3");
+    public string DatabasePath => storage.Active.DatabaseFile;
+    public string ArchiveRoot => storage.ArchiveRoot;
 
     public DatabaseStatus Read(bool verifyIntegrity = false)
     {
@@ -147,6 +149,7 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
                 var attempts = db.ImportRuns.LongCount();
                 var imported = db.ImportRuns.LongCount(x => x.Status == "Imported");
                 var rows = db.RawReportRows.LongCount();
+                _databaseEstablished = true;
                 return new(path, true, version, attempts, imported, rows, DateTimeOffset.Now, integrity, null);
             }
             catch (Exception ex)
@@ -172,7 +175,8 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
         ValidateStorageDirectory(directory);
         foreach (var target in new[] { path, path + "-journal", path + "-wal", path + "-shm" }) RejectLinks(target);
         Directory.CreateDirectory(directory);
-        return new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, ForeignKeys = true, Pooling = false, DefaultTimeout = 5 }.ToString();
+        if (_databaseEstablished && !File.Exists(path)) throw new FileNotFoundException("Aktywna baza zniknęła. Nie utworzono pustej bazy zastępczej.", path);
+        return new SqliteConnectionStringBuilder { DataSource = path, Mode = _databaseEstablished ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadWriteCreate, ForeignKeys = true, Pooling = false, DefaultTimeout = 5 }.ToString();
     }
 
     internal void ValidateStorageDirectory(string directory)

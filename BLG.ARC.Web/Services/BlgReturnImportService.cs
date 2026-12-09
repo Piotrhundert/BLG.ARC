@@ -14,7 +14,7 @@ public sealed record BlgImportResult(BlgImport Import,bool Duplicate);
 public sealed record BlgPage(BlgImport? Active,int Filtered,IReadOnlyList<BlgRow> Rows,IReadOnlyList<BlgImport> History);
 
 // A BLG workbook is a separate observation of operational records, not a Vendor import.
-public sealed class BlgReturnImportService(ArcDatabaseService database)
+public sealed class BlgReturnImportService(ArcDatabaseService database, ArcStorageService storage)
 {
     private const int MaxBytes=50*1024*1024, MaxRows=250000;
     private readonly object gate=new();
@@ -22,7 +22,7 @@ public sealed class BlgReturnImportService(ArcDatabaseService database)
     private static readonly string[] Headers=["Data","Nr zwrotu/lp","Nr Vret","Powód zwrotu","Vendor konto","PO","Produkt","Ilość szt","Status","Nr faktury","Uwagi","Invoice","Customer Case","Rodzaj - DISPUTE","Numer - DISPUTE","Status - DISPUTE","Cena jednostkowa","waluta","Wartość zwrotu $"];
     private const string ImportCols="Id,FileName,ImportedUtc,SheetName,RowCount,ReviewCount";
     private const string RowCols="RowNumber,ReturnDate,Tracking,Vret,VendorRaw,VendorCode,Market,PurchaseOrder,Product,Quantity,WorkStatus,RawJson,WarningsJson,NeedsReview";
-    public string ImportDirectory=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BLG.ARC","BlgReturnImport");
+    public string ImportDirectory=>storage.Active.BlgReturns;
     private string EnsureDirectory()
     {
         if(string.IsNullOrWhiteSpace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)))throw new InvalidOperationException("Brak lokalnego katalogu użytkownika.");

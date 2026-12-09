@@ -24,7 +24,7 @@
             @foreach(var name in Files){<option value="@name">@name</option>}
         </select>
     }
-    <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button" disabled="@(Busy||string.IsNullOrEmpty(SelectedFile))" @onclick="Import">@(Busy?"Trwa import…":"Importuj kartotekę")</button></div>
+    <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button" disabled="@(Busy||string.IsNullOrEmpty(SelectedFile)||!Files.Contains(SelectedFile,StringComparer.Ordinal))" @onclick="Import">@(Busy?"Trwa import…":"Importuj kartotekę")</button></div>
     <p class="arc-help">Import obejmuje wyłącznie indeks, nazwę, kod kreskowy i markę. Stany i ceny nie są tutaj pobierane. Identyczna zawartość pliku (SHA-256) nie tworzy drugiej wersji.</p>
 </section>
 @if(Data?.Active is CatalogImport active)

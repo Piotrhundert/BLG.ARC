@@ -1,52 +1,35 @@
 @page "/arc-settings"
 @using BLG.ARC.Web.Services
-@inject ImportFolderService Folders
+@inject ArcStorageService Storage
+@inject ArcDatabaseService Database
 <PageTitle>Ustawienia | BLG ARC</PageTitle>
-<div class="arc-page-heading"><div><div class="arc-eyebrow">SYSTEM / KONFIGURACJA</div><h1>Ustawienia</h1><p>Lokalna konfiguracja środowiska ARC.</p></div></div>
-<section class="arc-panel">
-    <h2>Foldery importu</h2>
-    <p>Wybierz jeden katalog główny. ARC utworzy w nim trzy oddzielne podfoldery raportów. Wybierz lokalny dysk poza projektem Git i folderami synchronizowanymi z chmurą.</p>
-    <label class="arc-field-label" for="import-root">Katalog główny importu</label>
-    <input id="import-root" class="arc-input" type="text" @bind="Root" @bind:event="oninput" spellcheck="false" />
-    <p class="arc-help">Domyślnie: @Folders.DefaultRoot</p>
-    <div class="arc-actions">
-        <button type="button" class="arc-button" @onclick="Save">Zapisz i utwórz foldery</button>
-        <button type="button" class="arc-button arc-button-outline" @onclick="UseDefault">Użyj domyślnej ścieżki</button>
-        <button type="button" class="arc-button arc-button-outline" @onclick="Reload">Sprawdź zapisane ustawienia</button>
-    </div>
-    @if (Error is not null) { <div class="arc-feedback arc-feedback-error" role="alert">@Error</div> }
-    @if (Success is not null) { <div class="arc-feedback arc-feedback-success" role="status">@Success</div> }
-    <div class="arc-divider"></div>
-    @if (Snapshot is not null)
-    {
-        <p><strong>@(Snapshot.IsSaved ? "Zapisana konfiguracja" : "Domyślna propozycja – jeszcze niezapisana")</strong></p>
-        @foreach (var folder in Snapshot.Folders)
-        {
-            <div class="arc-source-row"><div><strong>@folder.Name</strong><small>@folder.Status · @(folder.FileCount?.ToString() ?? "—") plików</small></div></div>
-            <div class="arc-path">@folder.Path</div>
-            @if (folder.Message is not null) { <p class="arc-error-text">@folder.Message</p> }
-        }
-    }
+<div class="arc-page-heading"><div><div class="arc-eyebrow">SYSTEM</div><h1>Ustawienia lokalizacji</h1><p>Wszystkie źródła danych w jednym miejscu.</p></div></div>
+@if(Storage.StartupError is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Storage.StartupError</div>}
+@if(Storage.StartupMessage is not null){<p class="arc-feedback arc-feedback-success">@Storage.StartupMessage</p>}
+@if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
+@if(Message is not null){<p class="arc-feedback arc-feedback-success">@Message</p>}
+@if(Storage.Pending is not null){<div class="arc-notice"><strong>Zmiany oczekują na restart</strong><span>Najpierw zakończ importy, zatrzymaj aplikację (Shift+F5), następnie uruchom ponownie (F5). Do tego czasu obowiązują aktywne ścieżki.</span></div>}
+<section class="arc-panel arc-section">
+    <h2>Raporty Amazon Vendor</h2>
+    <label class="arc-field-label" for="path-items">Return_Items</label><input id="path-items" class="arc-input" @bind="Items" spellcheck="false"/><small>Aktywny: @Storage.Active.Items</small>
+    <label class="arc-field-label" for="path-summary" style="margin-top:12px">Return_Summary</label><input id="path-summary" class="arc-input" @bind="Summary" spellcheck="false"/><small>Aktywny: @Storage.Active.Summary</small>
+    <label class="arc-field-label" for="path-shipments" style="margin-top:12px">ShipmentsSummary</label><input id="path-shipments" class="arc-input" @bind="Shipments" spellcheck="false"/><small>Aktywny: @Storage.Active.Shipments</small>
+    <div class="arc-divider"></div><h2>Dane BLG</h2>
+    <label class="arc-field-label" for="path-catalog">Kartoteka materiałowa (folder XLSX)</label><input id="path-catalog" class="arc-input" @bind="Catalog" spellcheck="false"/><small>Aktywny: @Storage.Active.Catalog</small>
+    <label class="arc-field-label" for="path-blg" style="margin-top:12px">Zwroty Amazon (folder XLSX)</label><input id="path-blg" class="arc-input" @bind="Blg" spellcheck="false"/><small>Aktywny: @Storage.Active.BlgReturns</small>
+    <div class="arc-divider"></div><h2>Baza danych SQLite</h2>
+    <label class="arc-field-label" for="path-db">Folder bazy (plik arc.sqlite3)</label><input id="path-db" class="arc-input" @bind="Db" spellcheck="false"/><small>Aktywny plik: @Storage.Active.DatabaseFile</small>
+    <p class="arc-help">Przeniesienie tworzy sprawdzoną kopię bazy przy restarcie i pozostawia oryginał. Istniejącego pliku docelowego nie nadpisujemy. Archiwum źródłowych raportów pozostaje w @Storage.ArchiveRoot. Plików importowych nie przenosimy automatycznie.</p>
+    <p class="arc-help">Podaj oddzielne foldery na lokalnym dysku poza repozytorium i chmurą. Zmiany wszystkich lokalizacji obowiązują dopiero po restarcie.</p>
+    <div class="arc-actions"><button class="arc-button" type="button" @onclick="Save">Zapisz lokalizacje</button><button class="arc-button arc-button-outline" type="button" @onclick="RestoreDefaults">Wstaw domyślne</button><button class="arc-button arc-button-outline" type="button" @onclick="Cancel">Anuluj oczekujące zmiany</button></div>
 </section>
 <DatabasePanel />
-<section class="arc-panel arc-section"><h2>Informacje o środowisku</h2><dl class="arc-info"><dt>Wersja</dt><dd>0.6.0</dd><dt>Technologia</dt><dd>.NET 10 / Blazor Interactive Server</dd><dt>Baza danych</dt><dd>SQLite – lokalna</dd><dt>Tryb</dt><dd>Prototyp lokalny, bez logowania</dd></dl><p>Nie używaj rzeczywistych danych firmowych ani kont Vendor bez zatwierdzenia zasad przez BLG.</p></section>
 @code {
-    private string Root = "";
-    private ImportFolderSnapshot? Snapshot;
-    private string? Error;
-    private string? Success;
-    protected override void OnInitialized() => Reload();
-    private void UseDefault() { Root = Folders.DefaultRoot; Error = null; Success = null; }
-    private void Reload()
-    {
-        Error = null; Success = null; Snapshot = null;
-        try { Snapshot = Folders.Read(); Root = Snapshot.Root; }
-        catch (Exception ex) { Root = Folders.DefaultRoot; Error = $"Nie można odczytać ustawień: {ex.Message}"; }
-    }
-    private void Save()
-    {
-        Error = null; Success = null;
-        try { Snapshot = Folders.SaveAndCreate(Root); Root = Snapshot.Root; Success = "Zapisano ustawienia lokalne. Foldery są gotowe do sprawdzenia w Centrum importu."; }
-        catch (Exception ex) { Error = $"Nie udało się zapisać ustawień: {ex.Message}"; }
-    }
+    private string Items="",Summary="",Shipments="",Db="",Catalog="",Blg="";
+    private string? Error,Message;
+    protected override void OnInitialized()=>Fill(Storage.Pending??Storage.Active);
+    private void Fill(ArcPaths p){Items=p.Items;Summary=p.Summary;Shipments=p.Shipments;Db=p.DatabaseDirectory;Catalog=p.Catalog;Blg=p.BlgReturns;}
+    private void RestoreDefaults(){Fill(Storage.Defaults);Error=null;Message=null;}
+    private void Save(){Error=null;Message=null;try{var status=Database.Read();if(!status.IsReady)throw new InvalidOperationException(status.Error);Fill(Storage.Queue(new(Items,Summary,Shipments,Db,Catalog,Blg)));Message=Storage.Pending is null?"Brak zmian.":"Zapisano. Uruchom aplikację ponownie, aby zastosować lokalizacje.";}catch(Exception ex){Error=ex.Message;}}
+    private void Cancel(){Error=null;Message=null;try{Storage.CancelPending();Fill(Storage.Active);Message="Pozostawiono aktywne lokalizacje.";}catch(Exception ex){Error=ex.Message;}}
 }

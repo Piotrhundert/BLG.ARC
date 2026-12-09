@@ -43,7 +43,7 @@ public sealed class VendorReportImporter(ImportFolderService folders, ArcDatabas
         ArcDatabaseService.RejectLinks(folder.Path);
         var dbStatus = database.Read(verifyIntegrity: true);
         if (!dbStatus.IsReady) throw new InvalidOperationException($"Baza niedostępna: {dbStatus.Error}");
-        var archiveRoot = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(database.DatabasePath)!)!, "Archive", reportType);
+        var archiveRoot = Path.Combine(database.ArchiveRoot, reportType);
         database.ValidateStorageDirectory(archiveRoot);
         Directory.CreateDirectory(archiveRoot);
         var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint };

@@ -1,6 +1,7 @@
 @page "/return-register"
 @using BLG.ARC.Web.Services
 @inject ReturnRegisterService Register
+@inject MaterialCatalogService Catalog
 <PageTitle>Ewidencja zwrotów | BLG ARC</PageTitle>
 <div class="arc-page-heading">
     <div><div class="arc-eyebrow">OPERACJE / EWIDENCJA CENTRALNA</div><h1>Ewidencja zwrotów Amazon</h1><p>Zapisane profile Vendor, status obsługi i historia zmian.</p></div>
@@ -52,12 +53,15 @@
 }
 @if(Selected is RegisterDetail detail)
 {
-    <section class="arc-panel arc-section" @key="detail.Entry.Id">
-        <div class="arc-page-heading"><div><h2>@detail.Entry.Vret</h2><p>Return ID: @detail.Entry.ReturnId · @detail.Entry.VendorCode · @detail.Entry.Market</p></div><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Close">Zamknij</button></div>
+    <ArcDetailDialog Title="Szczegóły zwrotu" OnClose="Close" Busy="@Busy">
+        @if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
+        @if(Message is not null){<p class="arc-feedback arc-feedback-success">@Message</p>}
+        <div class="arc-page-heading"><div><h2>@detail.Entry.Vret</h2><p>Return ID: @detail.Entry.ReturnId · @detail.Entry.VendorCode · @detail.Entry.Market</p></div></div>
         <h3>Obsługa zwrotu</h3>
         <label for="work-status">Status pracy</label><select class="arc-input" id="work-status" @bind="WorkStatus" disabled="@Busy">@foreach(var status in ReturnRegisterService.WorkStatuses){<option>@status</option>}</select>
         <label for="work-note" style="display:block;margin-top:12px">Nowa uwaga (dopisana do historii)</label><textarea class="arc-input" id="work-note" rows="3" maxlength="4000" @bind="Note" disabled="@Busy" placeholder="Np. oczekujemy na dokumenty, sprawdzić ilości…"></textarea>
         <button type="button" style="margin-top:10px" class="arc-button" disabled="@Busy" @onclick="Save">Zapisz status / uwagę</button>
+        <button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="DiscardAndClose">Odrzuć zmiany i zamknij</button>
         <p class="arc-help">Zakończenie administracyjne jest wyłącznie statusem ręcznym. Nie oznacza potwierdzenia przyjęcia lub odzyskania środków.</p>
         <h3>Historia obsługi (ostatnie 100 wpisów)</h3>
         @if(detail.Events.Count==0){<p class="arc-empty">Brak zmian ręcznych.</p>}
@@ -73,17 +77,25 @@
             <h4>Return_Summary</h4>
             @if(p.Summaries.Count==0){<p class="arc-empty">Brak deklaracji.</p>}
             @foreach(var snap in p.Summaries){<details><summary class="arc-text-link">Import #@snap.ImportId · @snap.FileName</summary><div class="table-responsive"><table class="arc-table"><thead><tr><th>Data</th><th>VRET</th><th>Ilość</th><th>Kwota</th><th>Faktura</th><th>Źródło</th></tr></thead><tbody>@foreach(var row in snap.Rows){<tr><td>@row.Get("ReturnDate")</td><td>@row.Get("ShipmentRequestId")</td><td>@row.Get("ReturnQuantity")</td><td>@row.Get("TotalCost") @row.Get("CurrencyCode")</td><td>@row.Get("InvoiceNumber")</td><td>#@row.SourceRowId</td></tr>}</tbody></table></div></details>}
-            <MaterialMatches Profile="p" @key="VersionId" />
+            <p class="arc-help">Nazwy produktów z aktualnej kartoteki BLG, dopasowane po EAN. Oryginalna nazwa Amazon jest dostępna w wierszu. Dotyczy również wcześniejszych wersji Vendor.</p>
             <h4>Return_Items – oddzielne warianty</h4>
             @if(p.Items.Count==0){<p class="arc-empty">Brak produktów.</p>}
-            @foreach(var snap in p.Items){<details><summary class="arc-text-link">Import #@snap.ImportId · @snap.FileName · @snap.Rows.Count wierszy @(p.Quantity?.CandidateImportId==snap.ImportId?"· wariant ilościowy":"")</summary><div class="table-responsive"><table class="arc-table"><thead><tr><th>EAN</th><th>Produkt</th><th>PO</th><th>Ilość</th><th>Cena/szt.</th><th>Tracking</th></tr></thead><tbody>@foreach(var row in snap.Rows){<tr><td>@row.Get("EAN")</td><td>@row.Get("Product")</td><td>@row.Get("PurchaseOrder")</td><td>@row.Get("Quantity")</td><td>@row.Get("CostPerUnit") @row.Get("CurrencyCode")</td><td>@row.Get("TrackingNumber")</td></tr>}</tbody></table></div></details>}
+            @foreach(var snap in p.Items){<details><summary class="arc-text-link">Import #@snap.ImportId · @snap.FileName · @snap.Rows.Count wierszy @(p.Quantity?.CandidateImportId==snap.ImportId?"· wariant ilościowy":"")</summary><div class="table-responsive"><table class="arc-table"><thead><tr><th>EAN</th><th>Produkt BLG</th><th>PO</th><th>Ilość</th><th>Cena/szt.</th><th>Tracking</th></tr></thead><tbody>@foreach(var row in snap.Rows){<tr><td>@row.Get("EAN")</td><td><CatalogProductName Ean="@(row.Get("EAN"))" AmazonName="@(row.Get("Product"))" Matches="@ProductMatches" /></td><td>@row.Get("PurchaseOrder")</td><td>@row.Get("Quantity")</td><td>@row.Get("CostPerUnit") @row.Get("CurrencyCode")</td><td>@row.Get("TrackingNumber")</td></tr>}</tbody></table></div></details>}
             <h4>ShipmentsSummary – przesyłki i obserwacje</h4>
             @if(p.Tracking.Count==0){<p class="arc-empty">Brak danych logistycznych.</p>}
             @foreach(var t in p.Tracking){<details><summary class="arc-text-link">@t.ShipmentId / @t.TrackingId · @t.Observations.Count obserwacji</summary>@foreach(var row in t.Observations){<div style="padding:8px 0;border-bottom:1px solid #ddd">Import #@row.ImportId · @row.FileName<br />@row.Get("Status") · @row.Get("Carrier") · wysyłka: @row.Get("DispatchDate") · oczekiwane doręczenie: @row.Get("ExpectedDeliveryDate")</div>}</details>}
         }
-    </section>
+    </ArcDetailDialog>
 }
 @code {
+    private MaterialMatchSet? ProductMatches;
+    private void LoadProductNames(IEnumerable<string> eans)
+    {
+        ProductMatches = null;
+        try { ProductMatches = Catalog.Match(eans); }
+        catch (Exception) { /* Display the original Amazon name if the catalog is unavailable. */ }
+    }
+
     private const int PageSize=50;
     private RegisterList? List;
     private RegisterDetail? Selected;
@@ -110,15 +122,16 @@
     }
     private bool HasDraft()=>Selected is not null&&(Note.Trim().Length>0||WorkStatus!=Selected.Entry.WorkStatus);
     private void Open(long id){if(HasDraft()){Error="Najpierw zapisz uwagę lub zamknij edytowany zwrot.";return;}try{SetDetail(Register.Detail(id));Error=null;}catch(Exception ex){Error=ex.Message;}}
-    private void SetDetail(RegisterDetail detail){Selected=detail;Shown=detail.Profile;VersionId=detail.Versions[0].Id;WorkStatus=detail.Entry.WorkStatus;Note="";}
-    private void Close(){Selected=null;Shown=null;Note="";Error=null;}
+    private void SetDetail(RegisterDetail detail){Selected=detail;Shown=detail.Profile;LoadProductNames(Shown.Items.SelectMany(x=>x.Rows).Select(x=>x.Get("EAN")));VersionId=detail.Versions[0].Id;WorkStatus=detail.Entry.WorkStatus;Note="";}
+    private void Close(){if(HasDraft()){Error="Masz niezapisane zmiany. Zapisz je lub wybierz Odrzuć zmiany.";return;}DiscardAndClose();}
+    private void DiscardAndClose(){Selected=null;Shown=null;ProductMatches=null;Note="";Error=null;}
     private void Save()
     {
         if(Busy||Selected is null)return;Error=null;Message=null;
         try{Register.SaveWork(Selected.Entry.Id,Selected.Entry.WorkRevision,WorkStatus,Note);SetDetail(Register.Detail(Selected.Entry.Id));Load();Message="Zapisano status / uwagę.";}
         catch(Exception ex){Error=$"Nie można zapisać obsługi: {ex.Message}";}
     }
-    private void ChangeVersion(ChangeEventArgs args){if(Selected is null||!long.TryParse(args.Value?.ToString(),out var version)||!Selected.Versions.Any(x=>x.Id==version))return;try{Shown=Register.ReadVersion(Selected.Entry.Id,version);VersionId=version;Error=null;}catch(Exception ex){Error=ex.Message;}}
+    private void ChangeVersion(ChangeEventArgs args){if(Selected is null||!long.TryParse(args.Value?.ToString(),out var version)||!Selected.Versions.Any(x=>x.Id==version))return;try{Shown=Register.ReadVersion(Selected.Entry.Id,version);LoadProductNames(Shown.Items.SelectMany(x=>x.Rows).Select(x=>x.Get("EAN")));VersionId=version;Error=null;}catch(Exception ex){Error=ex.Message;}}
     private static string Local(string text)=>DateTimeOffset.TryParse(text,out var date)?date.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss"):text;
     private static string SourceStyle(string status)=>status=="Powiązany"?"background:#e8f4ef;color:#185a43":"background:#fff4df;color:#754800";
 }

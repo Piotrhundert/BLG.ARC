@@ -1,0 +1,37 @@
+@using BLG.ARC.Web.Services
+@{
+    MaterialMatch? match = null;
+    if (Matches is not null && Matches.Matches.TryGetValue((Ean ?? "").Trim(), out var found))
+        match = found;
+    var item = match is { Status: "Dopasowanie" } && match.Candidates.Count == 1 ? match.Candidates[0] : null;
+    var original = string.IsNullOrWhiteSpace(AmazonName) ? "—" : AmazonName;
+}
+@if (item is not null && !string.IsNullOrWhiteSpace(item.Name))
+{
+    <strong style="white-space:normal;overflow-wrap:anywhere">@item.Name</strong>
+    @if (!string.IsNullOrWhiteSpace(item.Code))
+    {
+        <small style="display:block">Indeks BLG: @item.Code</small>
+    }
+    <details style="margin-top:4px"><summary class="arc-text-link" style="font-size:.82rem">Nazwa Amazon</summary><span style="white-space:normal;overflow-wrap:anywhere">@original</span></details>
+}
+else
+{
+    <span style="white-space:normal;overflow-wrap:anywhere">@original</span>
+    <small style="display:block;color:#985909">Nazwa Amazon · @(match?.Status == "Dopasowanie" ? "Brak nazwy w kartotece" : match?.Status ?? "Kartoteka niedostępna")</small>
+    @if (match is { Status: "Niejednoznaczne" })
+    {
+        <details><summary class="arc-text-link">Kandydaci BLG (@match.Candidates.Count)</summary>
+            @foreach (var candidate in match.Candidates.Take(20))
+            {
+                <div>@candidate.Code · @candidate.Name</div>
+            }
+            @if (match.Candidates.Count > 20) { <small>Pokazano 20 kandydatów.</small> }
+        </details>
+    }
+}
+@code {
+    [Parameter] public string? Ean { get; set; }
+    [Parameter] public string? AmazonName { get; set; }
+    [Parameter] public MaterialMatchSet? Matches { get; set; }
+}
