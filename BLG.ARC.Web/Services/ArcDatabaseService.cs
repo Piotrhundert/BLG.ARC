@@ -46,7 +46,8 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
                     }
                     tx.Commit();
                 }
-                // ARC-007: additive migration from the existing raw-import schema (v1) to v2.
+
+                // ARC-007: additive migration from v1 to v2.
                 if (version == 1)
                 {
                     using var migration = connection.BeginTransaction();
@@ -61,6 +62,23 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
                     }
                     migration.Commit();
                 }
+
+                // ARC-008: additive migration from v2 to v3.
+                if (version == 2)
+                {
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 2)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion2To3;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
+
                 if (version != ArcSchema.Version)
                     throw new InvalidOperationException($"Nieobsługiwana wersja schematu: {version}. Oczekiwano {ArcSchema.Version}. Nie zmieniono danych.");
 
@@ -76,6 +94,7 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
                         throw new InvalidOperationException("Kontrola integralności SQLite wykryła problem. Nie importuj danych.");
                     integrity = "OK (quick_check)";
                 }
+
                 using var db = CreateContext(connectionString);
                 var attempts = db.ImportRuns.LongCount();
                 var imported = db.ImportRuns.LongCount(x => x.Status == "Imported");

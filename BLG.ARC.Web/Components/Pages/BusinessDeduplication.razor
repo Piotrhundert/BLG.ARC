@@ -1,0 +1,216 @@
+@page "/business-deduplication"
+@using BLG.ARC.Web.Services
+@inject BusinessDeduplicationService Deduplicator
+<PageTitle>Deduplikacja biznesowa | BLG ARC</PageTitle>
+
+<div class="arc-page-heading">
+    <div>
+        <div class="arc-eyebrow">DANE VENDOR / KONTROLA JAKOŚCI</div>
+        <h1>Deduplikacja biznesowa</h1>
+        <p>Rozpoznawanie powtarzających się pozycji pomiędzy raportami i kolejnymi importami.</p>
+    </div>
+    <a class="arc-button arc-button-outline" href="data-normalization">Normalizacja danych</a>
+</div>
+
+<div class="arc-notice">
+    <strong>Bezpieczna analiza – bez usuwania danych</strong>
+    <span>Analiza obejmuje ostatnią poprawną normalizację każdego zaimportowanego pliku wybranego typu. Powtórzenia w jednym pliku są grupowane i sumowane. Powtórzenia między plikami nie zwiększają ilości. Zmiany i niejednoznaczne dopasowania trafiają do weryfikacji. RawReportRows i NormalizedReportRows pozostają bez zmian.</span>
+</div>
+
+@if (Error is not null) { <div class="arc-feedback arc-feedback-error" role="alert">@Error</div> }
+@if (Notice is not null) { <div class="arc-feedback @(SelectedRun?.Status == "Failed" ? "arc-feedback-error" : "arc-feedback-success")" role="status">@Notice</div> }
+
+<section class="arc-panel arc-section">
+    <h2>Wybierz rodzaj raportu</h2>
+    <div class="arc-actions" style="margin-bottom:16px">
+        @foreach (var report in ImportFolderService.Reports)
+        {
+            <button type="button" class="@(SelectedReport == report.Name ? "arc-button" : "arc-button arc-button-outline")"
+                    aria-pressed="@(SelectedReport == report.Name ? "true" : "false")"
+                    disabled="@Busy" @onclick="() => SelectReport(report.Name)">@report.Name</button>
+        }
+    </div>
+    <p class="arc-help">Każdy rodzaj raportu analizujemy osobno. Nie łączymy jeszcze Return_Items, Return_Summary i ShipmentsSummary w jedną ewidencję.</p>
+    <button type="button" class="arc-button" disabled="@Busy" @onclick="Run">
+        @(Busy ? "Trwa analiza…" : $"Analizuj powtórzenia · {SelectedReport}")
+    </button>
+</section>
+
+@if (SelectedRun is not null)
+{
+    <section class="arc-panel arc-section">
+        <div class="arc-page-heading" style="margin-bottom:14px">
+            <div><h2>Wynik analizy #@SelectedRun.Id</h2><p>@SelectedRun.ReportType · @SelectedRun.CompletedUtc</p></div>
+            <span class="arc-pill">@StatusLabel(SelectedRun.Status)</span>
+        </div>
+        <div class="arc-grid arc-grid-4">
+            <div class="arc-stat"><span>Pliki źródłowe</span><strong>@SelectedRun.SourceImportCount</strong></div>
+            <div class="arc-stat"><span>Wiersze źródłowe</span><strong>@SelectedRun.SourceRowCount</strong></div>
+            <div class="arc-stat"><span>Pozycje po grupowaniu</span><strong>@SelectedRun.PositionCount</strong></div>
+            <div class="arc-stat"><span>Powtórzenia w plikach</span><strong>@SelectedRun.DuplicateRowsInFileCount</strong></div>
+            <div class="arc-stat"><span>Nowe pozycje</span><strong>@SelectedRun.NewCount</strong></div>
+            <div class="arc-stat"><span>Powtórzenia między importami</span><strong>@SelectedRun.RepeatedCount</strong></div>
+            <div class="arc-stat"><span>Zmiany danych</span><strong>@SelectedRun.ChangedCount</strong></div>
+            <div class="arc-stat"><span>Niejednoznaczne / do weryfikacji</span><strong>@(SelectedRun.AmbiguousCount + SelectedRun.NeedsReviewCount)</strong></div>
+        </div>
+        @if (SelectedRun.Message is not null) { <p class="arc-help" style="margin-top:14px">@SelectedRun.Message</p> }
+    </section>
+
+    <section class="arc-panel arc-section">
+        <div class="arc-page-heading" style="margin-bottom:12px">
+            <div><h2>Szczegóły pozycji</h2><p>Pokazujemy do 1000 wyników. Otwórz szczegóły, aby zobaczyć źródłowe wiersze i dane po grupowaniu.</p></div>
+            <button type="button" class="arc-button arc-button-outline" @onclick="ReloadResults">Odśwież</button>
+        </div>
+        @if (Results.Count == 0)
+        {
+            <div class="arc-empty">Brak pozycji w tym przebiegu. Sprawdź, czy wybrany raport został wcześniej zaimportowany i znormalizowany.</div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="arc-table">
+                    <thead>
+                        <tr><th>Plik</th><th>Status dopasowania</th><th>Wiersze źródłowe</th><th>Powtórzenia w pliku</th><th>Ilość po grupowaniu</th><th>Poprzednia ilość</th><th>Szczegóły</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in Results)
+                        {
+                            <tr>
+                                <td><strong>@item.FileName</strong><small style="display:block">Import #@item.SourceImportRunId</small></td>
+                                <td><span class="arc-pill">@StatusLabel(item.MatchStatus)</span></td>
+                                <td>@item.SourceRowCount</td>
+                                <td>@item.DuplicateRowsInFile</td>
+                                <td>@(item.QuantityTotal ?? "—")</td>
+                                <td>@(item.PreviousQuantity ?? "—")</td>
+                                <td>
+                                    <details>
+                                        <summary class="arc-text-link">Podgląd</summary>
+                                        <strong>Klucz biznesowy</strong>
+                                        <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere">@item.BusinessKey</pre>
+                                        <strong>Informacje o dopasowaniu</strong>
+                                        <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto">@item.DetailsJson</pre>
+                                        <strong>Dane po grupowaniu</strong>
+                                        <pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto">@item.AggregatedJson</pre>
+                                    </details>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+<section class="arc-panel arc-section">
+    <div class="arc-page-heading" style="margin-bottom:12px">
+        <div><h2>Historia deduplikacji · @SelectedReport</h2><p>Ostatnie 30 przebiegów analizy.</p></div>
+        <button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Refresh">Odśwież</button>
+    </div>
+    @if (History.Count == 0)
+    {
+        <div class="arc-empty">Brak wcześniejszych przebiegów analizy.</div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="arc-table">
+                <thead><tr><th>Przebieg</th><th>Status</th><th>Pliki</th><th>Pozycje</th><th>Nowe</th><th>Powtórzone</th><th>Zmiany</th><th>Niejednoznaczne</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var item in History)
+                    {
+                        <tr>
+                            <td>#@item.Id<small style="display:block">@item.CompletedUtc</small></td>
+                            <td><span class="arc-pill">@StatusLabel(item.Status)</span></td>
+                            <td>@item.SourceImportCount</td>
+                            <td>@item.PositionCount</td>
+                            <td>@item.NewCount</td>
+                            <td>@item.RepeatedCount</td>
+                            <td>@item.ChangedCount</td>
+                            <td>@(item.AmbiguousCount + item.NeedsReviewCount)</td>
+                            <td><button type="button" class="arc-button arc-button-outline" @onclick="() => ShowRun(item.Id)">Otwórz</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private string SelectedReport = "Return_Items";
+    private bool Busy;
+    private string? Error;
+    private string? Notice;
+    private DeduplicationRunSummary? SelectedRun;
+    private IReadOnlyList<DeduplicationRunSummary> History = Array.Empty<DeduplicationRunSummary>();
+    private IReadOnlyList<DeduplicationResultPreview> Results = Array.Empty<DeduplicationResultPreview>();
+
+    protected override void OnInitialized() => Refresh();
+
+    private void SelectReport(string reportType)
+    {
+        if (Busy) return;
+        SelectedReport = reportType;
+        SelectedRun = null;
+        Results = Array.Empty<DeduplicationResultPreview>();
+        Notice = null;
+        Refresh();
+    }
+
+    private async Task Run()
+    {
+        if (Busy) return;
+        Busy = true;
+        Error = null;
+        Notice = null;
+        SelectedRun = null;
+        Results = Array.Empty<DeduplicationResultPreview>();
+        try
+        {
+            SelectedRun = await Task.Run(() => Deduplicator.Run(SelectedReport));
+            Results = Deduplicator.ReadResults(SelectedRun.Id);
+            Notice = SelectedRun.Message;
+        }
+        catch (Exception ex) { Error = $"Deduplikacja przerwana: {ex.Message}"; }
+        finally { Refresh(); Busy = false; }
+    }
+
+    private void Refresh()
+    {
+        try { History = Deduplicator.ReadHistory(SelectedReport); }
+        catch (Exception ex) { History = Array.Empty<DeduplicationRunSummary>(); Error = $"Nie można odczytać historii: {ex.Message}"; }
+    }
+
+    private void ShowRun(long id)
+    {
+        try
+        {
+            SelectedRun = Deduplicator.ReadRun(id);
+            Results = Deduplicator.ReadResults(id);
+            Notice = SelectedRun.Message;
+            Error = null;
+        }
+        catch (Exception ex) { Error = $"Nie można otworzyć przebiegu: {ex.Message}"; }
+    }
+
+    private void ReloadResults()
+    {
+        if (SelectedRun is null) return;
+        try { Results = Deduplicator.ReadResults(SelectedRun.Id); }
+        catch (Exception ex) { Error = $"Nie można odświeżyć wyników: {ex.Message}"; }
+    }
+
+    private static string StatusLabel(string status) => status switch
+    {
+        "Completed" => "Poprawnie",
+        "NeedsReview" => "Do weryfikacji",
+        "NoData" => "Brak danych",
+        "Failed" => "Błąd",
+        "New" => "Nowa pozycja",
+        "Repeated" => "Powtórzenie",
+        "Changed" => "Zmiana danych",
+        "Ambiguous" => "Niejednoznaczne",
+        _ => status
+    };
+}

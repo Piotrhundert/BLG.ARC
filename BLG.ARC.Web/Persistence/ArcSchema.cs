@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Persistence;
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
 internal static class ArcSchema
 {
-    public const int Version = 2;
+    public const int Version = 3;
 
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
@@ -35,7 +35,7 @@ internal static class ArcSchema
         PRAGMA user_version = 1;
         """;
 
-    // Non-destructive additive migration. Existing raw imports and archives are untouched.
+    // Non-destructive additive migration from raw imports to normalized reports.
     public const string UpgradeVersion1To2 = """
         CREATE TABLE NormalizationRuns (
             Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -67,5 +67,56 @@ internal static class ArcSchema
         CREATE INDEX IX_NormalizedReportRows_ReportType_Market ON NormalizedReportRows(ReportType, Market);
         CREATE INDEX IX_NormalizedReportRows_NormalizationRunId ON NormalizedReportRows(NormalizationRunId);
         PRAGMA user_version = 2;
+        """;
+
+    // Additive ARC-008 migration. No source or normalized rows are changed or deleted.
+    public const string UpgradeVersion2To3 = """
+        CREATE TABLE DeduplicationRuns (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ReportType TEXT NOT NULL CHECK (ReportType IN ('Return_Items','Return_Summary','ShipmentsSummary')),
+            StartedUtc TEXT NOT NULL,
+            CompletedUtc TEXT NOT NULL,
+            Status TEXT NOT NULL CHECK (Status IN ('Completed','NeedsReview','NoData','Failed')),
+            SourceImportCount INTEGER NOT NULL DEFAULT 0 CHECK (SourceImportCount >= 0),
+            SourceRowCount INTEGER NOT NULL DEFAULT 0 CHECK (SourceRowCount >= 0),
+            PositionCount INTEGER NOT NULL DEFAULT 0 CHECK (PositionCount >= 0),
+            DuplicateRowsInFileCount INTEGER NOT NULL DEFAULT 0 CHECK (DuplicateRowsInFileCount >= 0),
+            NewCount INTEGER NOT NULL DEFAULT 0 CHECK (NewCount >= 0),
+            RepeatedCount INTEGER NOT NULL DEFAULT 0 CHECK (RepeatedCount >= 0),
+            ChangedCount INTEGER NOT NULL DEFAULT 0 CHECK (ChangedCount >= 0),
+            AmbiguousCount INTEGER NOT NULL DEFAULT 0 CHECK (AmbiguousCount >= 0),
+            NeedsReviewCount INTEGER NOT NULL DEFAULT 0 CHECK (NeedsReviewCount >= 0),
+            Message TEXT NULL
+        );
+        CREATE INDEX IX_DeduplicationRuns_ReportType_CompletedUtc
+            ON DeduplicationRuns(ReportType, CompletedUtc);
+
+        CREATE TABLE DeduplicationResults (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            DeduplicationRunId INTEGER NOT NULL REFERENCES DeduplicationRuns(Id) ON DELETE RESTRICT,
+            ReportType TEXT NOT NULL CHECK (ReportType IN ('Return_Items','Return_Summary','ShipmentsSummary')),
+            SourceImportRunId INTEGER NOT NULL REFERENCES ImportRuns(Id) ON DELETE RESTRICT,
+            SourceNormalizationRunId INTEGER NOT NULL REFERENCES NormalizationRuns(Id) ON DELETE RESTRICT,
+            FileName TEXT NOT NULL,
+            BusinessKey TEXT NULL,
+            RelaxedKey TEXT NULL,
+            MatchStatus TEXT NOT NULL CHECK (MatchStatus IN ('New','Repeated','Changed','Ambiguous','NeedsReview')),
+            ValidationStatus TEXT NOT NULL CHECK (ValidationStatus IN ('OK','NeedsReview')),
+            SourceRowCount INTEGER NOT NULL CHECK (SourceRowCount > 0),
+            DuplicateRowsInFile INTEGER NOT NULL DEFAULT 0 CHECK (DuplicateRowsInFile >= 0),
+            QuantityTotal TEXT NULL,
+            PreviousQuantity TEXT NULL,
+            Fingerprint TEXT NULL CHECK (Fingerprint IS NULL OR length(Fingerprint) = 64),
+            AggregatedJson TEXT NOT NULL,
+            SourceRowIdsJson TEXT NOT NULL,
+            DetailsJson TEXT NOT NULL
+        );
+        CREATE INDEX IX_DeduplicationResults_Run_Status
+            ON DeduplicationResults(DeduplicationRunId, MatchStatus);
+        CREATE INDEX IX_DeduplicationResults_Report_BusinessKey
+            ON DeduplicationResults(ReportType, BusinessKey);
+        CREATE INDEX IX_DeduplicationResults_SourceImport
+            ON DeduplicationResults(SourceImportRunId);
+        PRAGMA user_version = 3;
         """;
 }
