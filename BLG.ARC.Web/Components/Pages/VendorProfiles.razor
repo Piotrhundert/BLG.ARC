@@ -1,0 +1,143 @@
+@page "/vendor-profiles"
+@using BLG.ARC.Web.Services
+@inject VendorProfileService Profiles
+<PageTitle>Profile Vendor | BLG ARC</PageTitle>
+<div class="arc-page-heading">
+    <div><div class="arc-eyebrow">OPERACJE / AMAZON VENDOR</div><h1>Profile zwrotów Vendor</h1><p>Wspólny podgląd deklaracji, produktów i przesyłek.</p></div>
+    <a class="arc-button arc-button-outline" href="quantity-control">Kontrola ilości</a>
+</div>
+<div class="arc-notice"><strong>Połączenie analityczne – tylko do odczytu</strong><span>Return ID i konto Vendor to klucz kandydata. Sprawdzamy rynek i VRET osobno. Pozycje Items pochodzą z jednego pliku; dane logistyczne są osobną kolekcją. Nie sumujemy ilości przesyłek według numerów Tracking ID. Brak danych nie oznacza anulowania ani niedoręczenia.</span></div>
+<section class="arc-panel arc-section">
+    <button class="arc-button" type="button" disabled="@Busy" @onclick="Run">@(Busy ? "Trwa łączenie…" : "Zbuduj profile Vendor")</button>
+    @if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
+</section>
+@if(Report is not null)
+{
+    <section class="arc-panel arc-section">
+        <h2>Wynik połączenia</h2><p>@Report.CheckedAt.ToString("dd.MM.yyyy HH:mm:ss") · @Report.Imports zaimportowanych plików</p>
+        <div class="arc-kpi-grid">
+            <div class="arc-panel arc-kpi"><span>Profile</span><strong>@Report.Profiles.Count</strong></div>
+            <div class="arc-panel arc-kpi"><span>Powiązane</span><strong>@Report.Profiles.Count(x=>x.Status=="Powiązany")</strong></div>
+            <div class="arc-panel arc-kpi"><span>Do weryfikacji</span><strong>@Report.Profiles.Count(x=>x.Status!="Powiązany")</strong></div>
+            <div class="arc-panel arc-kpi"><span>Brak danych logistycznych</span><strong>@Report.Profiles.Count(x=>x.Tracking.Count==0)</strong></div>
+        </div>
+        @if(Report.PendingImports>0||Report.UnassignedRows>0)
+        {
+            <div role="alert" style="background:#fff4df;color:#754800;padding:12px;margin-top:12px;border-radius:8px">
+                <strong>Niepełne źródło – nie traktuj wyników jako kompletnej ewidencji.</strong>
+                <p>Pliki bez aktualnej normalizacji: @Report.PendingImports. Wiersze bez klucza lub poprawnego JSON: @Report.UnassignedRows.</p>
+                @foreach(var issue in Report.Issues.Take(30)){<div>@issue</div>}
+            </div>
+        }
+        <p class="arc-help">„Powiązany” nie oznacza przyjęcia magazynowego. Nie sprawdzamy jeszcze pełnego pokrycia rynków ani dat.</p>
+    </section>
+    <section class="arc-panel arc-section">
+        <h2>Lista profili</h2>
+        <div class="arc-actions" style="margin-bottom:12px">
+            <label for="vp-search">VRET / Return ID / Vendor / Tracking / PO / EAN</label>
+            <input id="vp-search" class="arc-input" value="@Search" @oninput="SearchChanged" placeholder="Szukaj" />
+            <label for="vp-filter">Status</label>
+            <select id="vp-filter" class="arc-input" value="@Filter" @onchange="FilterChanged"><option>Wszystkie</option><option>Powiązany</option><option>Do weryfikacji</option></select>
+        </div>
+        <div class="arc-actions" style="margin-bottom:12px">
+            <button type="button" class="arc-button arc-button-outline" disabled="@(Offset==0)" @onclick="Previous">← Poprzednia</button>
+            <span>Wyniki @(Filtered.Count==0?0:Offset+1)–@Math.Min(Offset+PageSize,Filtered.Count) z @Filtered.Count</span>
+            <button type="button" class="arc-button arc-button-outline" disabled="@(Offset+PageSize>=Filtered.Count)" @onclick="Next">Następna →</button>
+        </div>
+        <div class="table-responsive"><table class="arc-table"><thead><tr><th>VRET / Return ID</th><th>Vendor / rynek</th><th>Summary</th><th>Wariant Items</th><th>Tracking*</th><th>Status</th><th></th></tr></thead><tbody>
+            @foreach(var p in Filtered.Skip(Offset).Take(PageSize))
+            {
+                <tr><td><strong>@p.Vret</strong><small style="display:block">@p.ReturnId</small></td><td>@p.VendorCode / @p.Market</td><td>@Number(p.Quantity?.Declared)</td><td>@Number(p.Quantity?.Items)</td><td>@p.Tracking.Count(x=>x.ShipmentId.Length>0&&x.TrackingId.Length>0)</td><td><span class="arc-pill" style="@Style(p.Status)">@p.Status</span></td><td><button class="arc-button arc-button-outline" type="button" @onclick="()=>Open(p)">Otwórz</button></td></tr>
+            }
+        </tbody></table></div>
+        <p class="arc-help">*Liczba rozpoznanych par Shipment ID i Tracking ID, nie liczba sztuk ani potwierdzonych dostaw.</p>
+        @if(Filtered.Count==0){<p class="arc-empty">Brak wyników dla wybranych filtrów.</p>}
+    </section>
+}
+@if(Selected is not null)
+{
+    var p=Selected;
+    <section class="arc-panel arc-section" @key="p">
+        <div class="arc-page-heading"><div><h2>@p.Vret</h2><p>Return ID: @p.ReturnId · @p.VendorCode · @p.Market</p></div><button class="arc-button arc-button-outline" type="button" @onclick="Close">Zamknij</button></div>
+        <h3>Kontrola spójności</h3>
+        <p><strong>@p.Status</strong> · Summary: @Number(p.Quantity?.Declared) · wariant Items: @Number(p.Quantity?.Items)</p>
+        @foreach(var note in p.Notes){<p class="arc-help">@note</p>}
+        <h3>Return_Summary – deklaracje</h3>
+        @if(p.Summaries.Count==0){<p class="arc-empty">Brak Summary.</p>}
+        @foreach(var snapshot in p.Summaries)
+        {
+            <details><summary class="arc-text-link">Import #@snapshot.ImportId · @snapshot.FileName · @snapshot.Rows.Count wierszy</summary>
+                <div class="table-responsive"><table class="arc-table"><thead><tr><th>Data</th><th>VRET</th><th>Ilość</th><th>Kwota</th><th>Faktura</th><th>Magazyn</th><th>Źródło</th></tr></thead><tbody>
+                    @foreach(var row in snapshot.Rows){<tr><td>@row.Get("ReturnDate")</td><td>@row.Get("ShipmentRequestId")</td><td>@row.Get("ReturnQuantity")</td><td>@row.Get("TotalCost") @row.Get("CurrencyCode")</td><td>@row.Get("InvoiceNumber")</td><td>@row.Get("Warehouse")</td><td>#@row.SourceRowId · @row.Validation</td></tr>}
+                </tbody></table></div>
+            </details>
+        }
+        <div class="arc-divider"></div><h3>Return_Items – pozycje w pojedynczym pliku</h3>
+        @if(p.Items.Count==0){<p class="arc-empty">Brak Items.</p>}
+        @if(p.Quantity?.CandidateImportId is not null){<p>Wariant ilościowy: import #@p.Quantity.CandidateImportId · @p.Quantity.Status. Nie jest to zatwierdzenie przyjęcia.</p>}
+        else{<p class="arc-help">Nie wybrano zgodnego wariantu ilościowego. Możesz obejrzeć każdy raport osobno.</p>}
+        @if(p.Items.Count>0)
+        {
+            <label for="vp-item-file">Wybierz pojedynczy raport Items</label>
+            <select class="arc-input" id="vp-item-file" value="@SelectedItemsId" @onchange="ChooseItems">
+                @foreach(var snap in p.Items){<option value="@snap.ImportId">#@snap.ImportId · @snap.FileName · @snap.Rows.Count wierszy</option>}
+            </select>
+            var items=p.Items.FirstOrDefault(x=>x.ImportId==SelectedItemsId);
+            @if(items is not null)
+            {
+                <div class="table-responsive"><table class="arc-table"><thead><tr><th>EAN / ASIN</th><th>Produkt</th><th>PO</th><th>Ilość</th><th>Cena jednostkowa</th><th>Tracking</th><th>Źródło</th></tr></thead><tbody>
+                    @foreach(var row in items.Rows){<tr><td>@row.Get("EAN")<small style="display:block">@row.Get("ASIN")</small></td><td>@row.Get("Product")</td><td>@row.Get("PurchaseOrder")</td><td>@row.Get("Quantity")</td><td>@row.Get("CostPerUnit") @row.Get("CurrencyCode")</td><td>@row.Get("TrackingNumber")</td><td>#@row.SourceRowId · @row.Validation</td></tr>}
+                </tbody></table></div>
+            }
+        }
+        <div class="arc-divider"></div><h3>ShipmentsSummary – obserwacje logistyczne</h3>
+        <p class="arc-help">Każda para Shipment ID / Tracking ID występuje raz na liście; wszystkie obserwacje źródłowe są dostępne w szczegółach. Nie ustalamy aktualnego statusu na podstawie kolejności importu.</p>
+        @if(p.Tracking.Count==0){<p class="arc-empty">Brak ShipmentsSummary.</p>}
+        else
+        {
+            <div class="table-responsive"><table class="arc-table"><thead><tr><th>Shipment ID</th><th>Tracking ID</th><th>Obserwowane statusy</th><th>Przewoźnicy</th><th>Wersje / źródła</th></tr></thead><tbody>
+                @foreach(var t in p.Tracking){<tr><td>@t.ShipmentId</td><td>@t.TrackingId</td><td>@DistinctFields(t,"Status")</td><td>@DistinctFields(t,"Carrier")</td><td><details><summary class="arc-text-link">@t.Versions wersji / @t.Observations.Count wierszy @(t.NeedsReview?"· do kontroli":"")</summary>
+                    @foreach(var row in t.Observations){<div style="padding:8px 0;border-bottom:1px solid #ddd;white-space:normal">Import #@row.ImportId · @row.FileName · wiersz #@row.SourceRowId<br />Status: @row.Get("Status") · wysyłka: @row.Get("DispatchDate") · oczekiwane doręczenie: @row.Get("ExpectedDeliveryDate")<br />Ilość źródłowa (nie sumować): @row.Get("Quantity") · @row.Validation</div>}
+                </details></td></tr>}
+            </tbody></table></div>
+        }
+    </section>
+}
+@code {
+    private const int PageSize=50;
+    private bool Busy;
+    private string? Error;
+    private VendorProfileReport? Report;
+    private VendorProfile? Selected;
+    private long SelectedItemsId;
+    private string Search="",Filter="Wszystkie";
+    private int Offset;
+    private IReadOnlyList<VendorProfile> Filtered=[];
+    private async Task Run()
+    {
+        if(Busy)return;
+        Busy=true;Error=null;Report=null;Selected=null;Filtered=[];Offset=0;
+        try{Report=await Task.Run(Profiles.Analyze);ApplyFilter();}
+        catch(Exception ex){Error=$"Nie można połączyć danych: {ex.Message}";}
+        finally{Busy=false;}
+    }
+    private void ApplyFilter(){Offset=0;Selected=null;Filtered=Report?.Profiles.Where(p=>(Filter=="Wszystkie"||p.Status==Filter)&&Matches(p)).ToArray()??[];}
+    private bool Matches(VendorProfile p)
+    {
+        var q=Search.Trim();
+        bool Has(string x)=>x.Contains(q,StringComparison.OrdinalIgnoreCase);
+        return q.Length==0||Has(p.Vret)||Has(p.ReturnId)||Has(p.VendorCode)||Has(p.Market)||
+            p.Tracking.Any(t=>Has(t.TrackingId)||Has(t.ShipmentId))||
+            p.Items.Any(s=>s.Rows.Any(r=>Has(r.Get("PurchaseOrder"))||Has(r.Get("EAN"))||Has(r.Get("TrackingNumber"))));
+    }
+    private void SearchChanged(ChangeEventArgs e){Search=e.Value?.ToString()??"";ApplyFilter();}
+    private void FilterChanged(ChangeEventArgs e){Filter=e.Value?.ToString()??"Wszystkie";ApplyFilter();}
+    private void Previous(){Offset=Math.Max(0,Offset-PageSize);Selected=null;}
+    private void Next(){if(Offset+PageSize<Filtered.Count){Offset+=PageSize;Selected=null;}}
+    private void Open(VendorProfile p){Selected=p;SelectedItemsId=p.Quantity?.CandidateImportId??p.Items.FirstOrDefault()?.ImportId??0;}
+    private void Close()=>Selected=null;
+    private void ChooseItems(ChangeEventArgs e){if(long.TryParse(e.Value?.ToString(),out var id)&&Selected?.Items.Any(x=>x.ImportId==id)==true)SelectedItemsId=id;}
+    private static string Number(decimal? n)=>n?.ToString("G29",System.Globalization.CultureInfo.InvariantCulture)??"—";
+    private static string Style(string status)=>status=="Powiązany"?"background:#e8f4ef;color:#185a43":"background:#fff4df;color:#754800";
+    private static string DistinctFields(VendorTracking t,string name)=>string.Join(", ",t.Observations.Select(x=>x.Get(name)).Where(x=>x.Length>0).Distinct(StringComparer.Ordinal));
+}

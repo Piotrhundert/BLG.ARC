@@ -35,7 +35,16 @@ public sealed class QuantityControlService(ArcDatabaseService database)
             if (Convert.ToInt32(version.ExecuteScalar()) != ArcSchema.Version)
                 throw new InvalidOperationException("Nieobsługiwana wersja bazy. Najpierw otwórz panel Baza danych.");
         }
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var result = Analyze(connection, transaction);
+        transaction.Commit();
+        return result;
+    }
+
+    internal static QuantityControlReport Analyze(SqliteConnection connection, SqliteTransaction transaction)
+    {
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         // Latest attempt, including a failure. Never mix multiple normalization versions of one import.
         command.CommandText = """
             SELECT i.Id,i.FileName,i.ReportType,n.Id,n.Status,r.Id,r.Market,r.ValidationStatus,r.NormalizedJson
@@ -163,7 +172,7 @@ public sealed class QuantityControlService(ArcDatabaseService database)
         if (!root.TryGetProperty(name,out var p)||p.ValueKind!=JsonValueKind.Number||!p.TryGetDecimal(out var n)||n<0||n!=decimal.Truncate(n)) return null;
         return n;
     }
-    private static string Signature(JsonElement root)
+    internal static string Signature(JsonElement root)
     {
         // All known normalized fields, except metadata. No equality based on quantity alone.
         using var stream=new MemoryStream();
