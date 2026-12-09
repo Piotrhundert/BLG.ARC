@@ -45,6 +45,13 @@ public sealed class VendorProfileService(ArcDatabaseService database)
             check.Transaction=tx; check.CommandText="PRAGMA user_version;";
             if(Convert.ToInt32(check.ExecuteScalar())!=ArcSchema.Version) throw new InvalidOperationException("Nieobsługiwana wersja SQLite.");
         }
+        var report=Analyze(connection,tx);
+        tx.Commit();
+        return report;
+    }
+
+    internal static VendorProfileReport Analyze(SqliteConnection connection, SqliteTransaction tx)
+    {
         // Same SQLite read transaction for the quantity analysis and the three source reports.
         var quantity=QuantityControlService.Analyze(connection,tx);
         var quantityByKey=quantity.Returns.ToDictionary(x=>new Key(Id(x.VendorCode),Id(x.ReturnId)));
@@ -99,7 +106,6 @@ public sealed class VendorProfileService(ArcDatabaseService database)
                 catch(InvalidOperationException){unassigned++;}
             }
         }
-        tx.Commit();
         var profiles=groups.Select(g=>Build(g.Key,g.Value,quantityByKey.GetValueOrDefault(g.Key)))
             .OrderBy(x=>x.Status=="Powiązany"?1:0).ThenBy(x=>x.ReturnId,StringComparer.Ordinal)
             .ThenBy(x=>x.VendorCode,StringComparer.Ordinal).ToArray();

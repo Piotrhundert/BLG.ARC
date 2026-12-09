@@ -17,6 +17,7 @@ builder.Services.AddSingleton<VendorProfileService>();
 builder.Services.AddSingleton<ReturnRegisterService>();
 builder.Services.AddSingleton<MaterialCatalogService>();
 builder.Services.AddSingleton<BlgReturnImportService>();
+builder.Services.AddSingleton<VendorComparisonService>();
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();
