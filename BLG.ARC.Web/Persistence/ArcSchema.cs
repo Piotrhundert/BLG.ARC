@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Persistence;
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
 internal static class ArcSchema
 {
-    public const int Version = 3;
+    public const int Version = 4;
 
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
@@ -118,5 +118,65 @@ internal static class ArcSchema
         CREATE INDEX IX_DeduplicationResults_SourceImport
             ON DeduplicationResults(SourceImportRunId);
         PRAGMA user_version = 3;
+        """;
+    // ARC-011: persistent local work register and immutable source snapshots.
+    public const string UpgradeVersion3To4 = """
+        CREATE TABLE RegisterSyncRuns (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            SourceCheckedAt TEXT NOT NULL,
+            SavedUtc TEXT NOT NULL,
+            ImportCount INTEGER NOT NULL CHECK(ImportCount>=0),
+            PendingImports INTEGER NOT NULL CHECK(PendingImports>=0),
+            UnassignedRows INTEGER NOT NULL CHECK(UnassignedRows>=0),
+            ProfileCount INTEGER NOT NULL CHECK(ProfileCount>=0),
+            NewCount INTEGER NOT NULL CHECK(NewCount>=0),
+            ChangedCount INTEGER NOT NULL CHECK(ChangedCount>=0),
+            UnchangedCount INTEGER NOT NULL CHECK(UnchangedCount>=0),
+            IssuesJson TEXT NOT NULL,
+            CHECK(ProfileCount=NewCount+ChangedCount+UnchangedCount)
+        );
+        CREATE TABLE ReturnRegister (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            VendorCode TEXT NOT NULL CHECK(length(VendorCode)>0),
+            ReturnId TEXT NOT NULL CHECK(length(ReturnId)>0),
+            Vret TEXT NOT NULL,
+            Market TEXT NOT NULL,
+            SourceStatus TEXT NOT NULL,
+            QuantityStatus TEXT NOT NULL,
+            Declared TEXT NULL,
+            Items TEXT NULL,
+            TrackingCount INTEGER NOT NULL CHECK(TrackingCount>=0),
+            SearchText TEXT NOT NULL,
+            SourceHash TEXT NOT NULL CHECK(length(SourceHash)=64),
+            WorkStatus TEXT NOT NULL DEFAULT 'Nowy' CHECK(WorkStatus IN ('Nowy','W obsłudze','Do wyjaśnienia','Wstrzymany','Zakończony administracyjnie')),
+            WorkRevision INTEGER NOT NULL DEFAULT 0 CHECK(WorkRevision>=0),
+            CreatedUtc TEXT NOT NULL,
+            SourceChangedUtc TEXT NOT NULL,
+            LastSeenSyncId INTEGER NOT NULL REFERENCES RegisterSyncRuns(Id) ON DELETE RESTRICT,
+            UNIQUE(VendorCode,ReturnId)
+        );
+        CREATE INDEX IX_ReturnRegister_Status ON ReturnRegister(WorkStatus,Market,Id);
+        CREATE TABLE RegisterSnapshots (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            RegisterId INTEGER NOT NULL REFERENCES ReturnRegister(Id) ON DELETE RESTRICT,
+            SyncId INTEGER NOT NULL REFERENCES RegisterSyncRuns(Id) ON DELETE RESTRICT,
+            SourceHash TEXT NOT NULL CHECK(length(SourceHash)=64),
+            SavedUtc TEXT NOT NULL,
+            ProfileJson TEXT NOT NULL,
+            UNIQUE(RegisterId,SyncId)
+        );
+        CREATE INDEX IX_RegisterSnapshots_Register ON RegisterSnapshots(RegisterId,Id DESC);
+        CREATE TABLE RegisterWorkEvents (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            RegisterId INTEGER NOT NULL REFERENCES ReturnRegister(Id) ON DELETE RESTRICT,
+            SavedUtc TEXT NOT NULL,
+            OldStatus TEXT NOT NULL,
+            NewStatus TEXT NOT NULL,
+            Note TEXT NULL CHECK(Note IS NULL OR length(Note)<=4000),
+            Revision INTEGER NOT NULL CHECK(Revision>0),
+            UNIQUE(RegisterId,Revision)
+        );
+        CREATE INDEX IX_RegisterWorkEvents_Register ON RegisterWorkEvents(RegisterId,Id DESC);
+        PRAGMA user_version=4;
         """;
 }

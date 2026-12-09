@@ -1,0 +1,123 @@
+@page "/return-register"
+@using BLG.ARC.Web.Services
+@inject ReturnRegisterService Register
+<PageTitle>Ewidencja zwrotów | BLG ARC</PageTitle>
+<div class="arc-page-heading">
+    <div><div class="arc-eyebrow">OPERACJE / EWIDENCJA CENTRALNA</div><h1>Ewidencja zwrotów Amazon</h1><p>Zapisane profile Vendor, status obsługi i historia zmian.</p></div>
+    <a class="arc-button arc-button-outline" href="vendor-profiles">Profile źródłowe</a>
+</div>
+<div class="arc-notice"><strong>Dwie niezależne warstwy</strong><span>Synchronizacja aktualizuje dane źródłowe, nie zmienia statusu obsługi ani uwag. Klucz to konto Vendor i Return ID; sprzeczne rynki lub VRET pozostają do weryfikacji. Status pracy nie potwierdza fizycznego przyjęcia, rozliczenia ani zakończenia DISPUTE.</span></div>
+@if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
+@if(Message is not null){<div class="arc-feedback arc-feedback-success" role="status">@Message</div>}
+<section class="arc-panel arc-section">
+    <div class="arc-actions"><button class="arc-button" type="button" disabled="@Busy" @onclick="Sync">@(Busy?"Trwa synchronizacja…":"Synchronizuj z danymi Vendor")</button><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Reload">Odśwież ewidencję</button></div>
+    <p class="arc-help">Operacja odczytuje aktualne normalizacje, zapisuje nowe profile oraz zmiany. Dotychczasowe zwroty nie są usuwane, nawet jeśli nie wystąpiły w ostatnim przebiegu.</p>
+    @if(List?.LastSync is RegisterSync last)
+    {
+        <p>Ostatni zapis #@last.Id · @Local(last.SavedUtc) · @last.Imports importów źródłowych</p>
+        <div class="arc-kpi-grid">
+            <div class="arc-panel arc-kpi"><span>Zwroty w ewidencji</span><strong>@List.Total</strong></div>
+            <div class="arc-panel arc-kpi"><span>Nowe w ostatnim przebiegu</span><strong>@last.New</strong></div>
+            <div class="arc-panel arc-kpi"><span>Zmienione profile</span><strong>@last.Changed</strong></div>
+            <div class="arc-panel arc-kpi"><span>Bez zmian</span><strong>@last.Unchanged</strong></div>
+        </div>
+        @if(last.Pending>0||last.Unassigned>0||last.Profiles==0)
+        {
+            <div style="background:#fff4df;color:#754800;padding:12px;border-radius:8px;margin-top:12px" role="alert"><strong>Niepełne źródło lub brak profili w ostatnim przebiegu.</strong><p>Importy bez aktualnej normalizacji: @last.Pending. Wiersze bez klucza: @last.Unassigned. Nie wnioskuj o anulowaniu zwrotu.</p>@foreach(var issue in last.Issues.Take(20)){<div>@issue</div>}</div>
+        }
+        <p class="arc-help">Czas odczytu: @Local(last.SourceCheckedAt). Nie jest to data wygenerowania raportu Amazon. Brak ostrzeżeń nie oznacza potwierdzonego pokrycia wszystkich rynków.</p>
+    }
+</section>
+@if(List is not null)
+{
+    <section class="arc-panel arc-section">
+        <h2>Lista zwrotów</h2>
+        <div class="arc-actions" style="margin-bottom:12px">
+            <label for="reg-search">VRET / Return ID / PO / EAN / Tracking / produkt</label>
+            <input id="reg-search" class="arc-input" maxlength="250" @bind="Search" placeholder="Wyszukaj" disabled="@Busy" />
+            <label for="reg-status">Status obsługi</label>
+            <select id="reg-status" class="arc-input" @bind="Filter" disabled="@Busy"><option>Wszystkie</option>@foreach(var status in ReturnRegisterService.WorkStatuses){<option>@status</option>}</select>
+            <button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Apply">Szukaj / filtruj</button>
+        </div>
+        <div class="arc-actions"><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Offset==0)" @onclick="Previous">← Poprzednia</button><span>@(List.Filtered==0?0:Offset+1)–@Math.Min(Offset+PageSize,List.Filtered) z @List.Filtered</span><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Offset+PageSize>=List.Filtered)" @onclick="Next">Następna →</button></div>
+        <div class="table-responsive"><table class="arc-table"><thead><tr><th>VRET / Return ID</th><th>Vendor / rynek</th><th>Summary</th><th>Wariant Items</th><th>Tracking*</th><th>Dane Vendor</th><th>Obsługa</th><th></th></tr></thead><tbody>
+            @foreach(var entry in List.Entries)
+            {
+                <tr @key="entry.Id"><td><strong>@entry.Vret</strong><small style="display:block">@entry.ReturnId</small>@if(entry.LastSeenSyncId!=List.LastSync?.Id){<small style="display:block;color:#9a6400">Nieobecny w ostatnim przebiegu</small>}</td><td>@entry.VendorCode / @entry.Market</td><td>@(entry.Declared??"—")</td><td>@(entry.Items??"—")</td><td>@entry.TrackingCount</td><td><span class="arc-pill" style="@SourceStyle(entry.SourceStatus)">@entry.SourceStatus</span><small style="display:block">@entry.QuantityStatus</small></td><td><strong>@entry.WorkStatus</strong></td><td><button class="arc-button arc-button-outline" type="button" disabled="@Busy" @onclick="()=>Open(entry.Id)">Otwórz</button></td></tr>
+            }
+        </tbody></table></div>
+        @if(List.Entries.Count==0){<p class="arc-empty">Brak wyników. Zsynchronizuj dane lub zmień filtry.</p>}
+        <p class="arc-help">*Liczba pełnych par Shipment ID / Tracking ID, nie liczba sztuk. Ilość Items to kandydat z pojedynczego raportu.</p>
+    </section>
+}
+@if(Selected is RegisterDetail detail)
+{
+    <section class="arc-panel arc-section" @key="detail.Entry.Id">
+        <div class="arc-page-heading"><div><h2>@detail.Entry.Vret</h2><p>Return ID: @detail.Entry.ReturnId · @detail.Entry.VendorCode · @detail.Entry.Market</p></div><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Close">Zamknij</button></div>
+        <h3>Obsługa zwrotu</h3>
+        <label for="work-status">Status pracy</label><select class="arc-input" id="work-status" @bind="WorkStatus" disabled="@Busy">@foreach(var status in ReturnRegisterService.WorkStatuses){<option>@status</option>}</select>
+        <label for="work-note" style="display:block;margin-top:12px">Nowa uwaga (dopisana do historii)</label><textarea class="arc-input" id="work-note" rows="3" maxlength="4000" @bind="Note" disabled="@Busy" placeholder="Np. oczekujemy na dokumenty, sprawdzić ilości…"></textarea>
+        <button type="button" style="margin-top:10px" class="arc-button" disabled="@Busy" @onclick="Save">Zapisz status / uwagę</button>
+        <p class="arc-help">Zakończenie administracyjne jest wyłącznie statusem ręcznym. Nie oznacza potwierdzenia przyjęcia lub odzyskania środków.</p>
+        <h3>Historia obsługi (ostatnie 100 wpisów)</h3>
+        @if(detail.Events.Count==0){<p class="arc-empty">Brak zmian ręcznych.</p>}
+        @foreach(var ev in detail.Events){<div style="padding:8px 0;border-bottom:1px solid #ddd"><small>@Local(ev.SavedUtc) · rewizja @ev.Revision</small><div><strong>@ev.OldStatus → @ev.NewStatus</strong></div>@if(!string.IsNullOrEmpty(ev.Note)){<p style="white-space:pre-wrap;overflow-wrap:anywhere">@ev.Note</p>}</div>}
+        <div class="arc-divider"></div>
+        <h3>Wersje danych Vendor (ostatnie 30)</h3>
+        <label for="source-version">Migawka źródłowa</label><select id="source-version" class="arc-input" value="@VersionId" @onchange="ChangeVersion" disabled="@Busy">@foreach(var v in detail.Versions){<option value="@v.Id">#@v.Id · @Local(v.SavedUtc) · synchronizacja #@v.SyncId</option>}</select>
+        @if(Shown is VendorProfile p)
+        {
+            @if(VersionId!=detail.Versions[0].Id){<p class="arc-help"><strong>Oglądasz wcześniejszą wersję źródła.</strong> Status obsługi powyżej jest aktualny.</p>}
+            <p><strong>@p.Status</strong> · @p.Quantity?.Status · Summary: @(p.Quantity?.Declared?.ToString()??"—") · Items: @(p.Quantity?.Items?.ToString()??"—")</p>
+            @foreach(var note in p.Notes){<p class="arc-help">@note</p>}
+            <h4>Return_Summary</h4>
+            @if(p.Summaries.Count==0){<p class="arc-empty">Brak deklaracji.</p>}
+            @foreach(var snap in p.Summaries){<details><summary class="arc-text-link">Import #@snap.ImportId · @snap.FileName</summary><div class="table-responsive"><table class="arc-table"><thead><tr><th>Data</th><th>VRET</th><th>Ilość</th><th>Kwota</th><th>Faktura</th><th>Źródło</th></tr></thead><tbody>@foreach(var row in snap.Rows){<tr><td>@row.Get("ReturnDate")</td><td>@row.Get("ShipmentRequestId")</td><td>@row.Get("ReturnQuantity")</td><td>@row.Get("TotalCost") @row.Get("CurrencyCode")</td><td>@row.Get("InvoiceNumber")</td><td>#@row.SourceRowId</td></tr>}</tbody></table></div></details>}
+            <h4>Return_Items – oddzielne warianty</h4>
+            @if(p.Items.Count==0){<p class="arc-empty">Brak produktów.</p>}
+            @foreach(var snap in p.Items){<details><summary class="arc-text-link">Import #@snap.ImportId · @snap.FileName · @snap.Rows.Count wierszy @(p.Quantity?.CandidateImportId==snap.ImportId?"· wariant ilościowy":"")</summary><div class="table-responsive"><table class="arc-table"><thead><tr><th>EAN</th><th>Produkt</th><th>PO</th><th>Ilość</th><th>Cena/szt.</th><th>Tracking</th></tr></thead><tbody>@foreach(var row in snap.Rows){<tr><td>@row.Get("EAN")</td><td>@row.Get("Product")</td><td>@row.Get("PurchaseOrder")</td><td>@row.Get("Quantity")</td><td>@row.Get("CostPerUnit") @row.Get("CurrencyCode")</td><td>@row.Get("TrackingNumber")</td></tr>}</tbody></table></div></details>}
+            <h4>ShipmentsSummary – przesyłki i obserwacje</h4>
+            @if(p.Tracking.Count==0){<p class="arc-empty">Brak danych logistycznych.</p>}
+            @foreach(var t in p.Tracking){<details><summary class="arc-text-link">@t.ShipmentId / @t.TrackingId · @t.Observations.Count obserwacji</summary>@foreach(var row in t.Observations){<div style="padding:8px 0;border-bottom:1px solid #ddd">Import #@row.ImportId · @row.FileName<br />@row.Get("Status") · @row.Get("Carrier") · wysyłka: @row.Get("DispatchDate") · oczekiwane doręczenie: @row.Get("ExpectedDeliveryDate")</div>}</details>}
+        }
+    </section>
+}
+@code {
+    private const int PageSize=50;
+    private RegisterList? List;
+    private RegisterDetail? Selected;
+    private VendorProfile? Shown;
+    private long VersionId;
+    private int Offset;
+    private bool Busy;
+    private string? Error,Message;
+    private string Search="",Filter="Wszystkie",AppliedSearch="",AppliedFilter="Wszystkie",WorkStatus="Nowy",Note="";
+    protected override void OnInitialized()=>Reload();
+    private void Reload(){Error=null;try{Load();}catch(Exception ex){Error=$"Nie można odczytać ewidencji: {ex.Message}";}}
+    private void Load(){List=Register.Read(AppliedSearch,AppliedFilter,Offset,PageSize);if(Offset>0&&List.Entries.Count==0){Offset=0;List=Register.Read(AppliedSearch,AppliedFilter,0,PageSize);}}
+    private void Apply(){AppliedSearch=Search;AppliedFilter=Filter;Offset=0;Reload();}
+    private void Previous(){Offset=Math.Max(0,Offset-PageSize);Reload();}
+    private void Next(){Offset+=PageSize;Reload();}
+    private async Task Sync()
+    {
+        if(Busy)return;
+        if(HasDraft()){Error="Najpierw zapisz uwagę lub zamknij edytowany zwrot.";return;}
+        Busy=true;Error=null;Message=null;
+        try{var result=await Task.Run(Register.Synchronize);Load();if(Selected is not null)Open(Selected.Entry.Id);Message=$"Synchronizacja #{result.Id}: {result.New} nowych, {result.Changed} zmienionych, {result.Unchanged} bez zmian.";}
+        catch(Exception ex){Error=$"Synchronizacja nieudana: {ex.Message}";}
+        finally{Busy=false;}
+    }
+    private bool HasDraft()=>Selected is not null&&(Note.Trim().Length>0||WorkStatus!=Selected.Entry.WorkStatus);
+    private void Open(long id){if(HasDraft()){Error="Najpierw zapisz uwagę lub zamknij edytowany zwrot.";return;}try{SetDetail(Register.Detail(id));Error=null;}catch(Exception ex){Error=ex.Message;}}
+    private void SetDetail(RegisterDetail detail){Selected=detail;Shown=detail.Profile;VersionId=detail.Versions[0].Id;WorkStatus=detail.Entry.WorkStatus;Note="";}
+    private void Close(){Selected=null;Shown=null;Note="";Error=null;}
+    private void Save()
+    {
+        if(Busy||Selected is null)return;Error=null;Message=null;
+        try{Register.SaveWork(Selected.Entry.Id,Selected.Entry.WorkRevision,WorkStatus,Note);SetDetail(Register.Detail(Selected.Entry.Id));Load();Message="Zapisano status / uwagę.";}
+        catch(Exception ex){Error=$"Nie można zapisać obsługi: {ex.Message}";}
+    }
+    private void ChangeVersion(ChangeEventArgs args){if(Selected is null||!long.TryParse(args.Value?.ToString(),out var version)||!Selected.Versions.Any(x=>x.Id==version))return;try{Shown=Register.ReadVersion(Selected.Entry.Id,version);VersionId=version;Error=null;}catch(Exception ex){Error=ex.Message;}}
+    private static string Local(string text)=>DateTimeOffset.TryParse(text,out var date)?date.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss"):text;
+    private static string SourceStyle(string status)=>status=="Powiązany"?"background:#e8f4ef;color:#185a43":"background:#fff4df;color:#754800";
+}

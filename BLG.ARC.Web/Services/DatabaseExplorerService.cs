@@ -18,6 +18,8 @@ public sealed class DatabaseExplorerService(ArcDatabaseService database)
 
     private SqliteConnection Open()
     {
+        var status = database.Read();
+        if (!status.IsReady) throw new InvalidOperationException($"Baza niedostępna: {status.Error}");
         var builder = new SqliteConnectionStringBuilder(database.GetConnectionString()) { Mode = SqliteOpenMode.ReadOnly };
         var connection = new SqliteConnection(builder.ToString());
         try
