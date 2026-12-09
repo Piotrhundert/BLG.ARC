@@ -1,0 +1,351 @@
+@page "/warehouse-receipts"
+@using BLG.ARC.Web.Services
+@inject WarehouseReceiptService Receipts
+@inject MaterialCatalogService Catalog
+<PageTitle>Przyjęcia magazynowe | BLG ARC</PageTitle>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">OPERACJE / MAGAZYN</div><h1>Przyjęcia magazynowe</h1><p>Zeskanuj list przewozowy, sprawdź produkty i zapisz fizycznie odebrane sztuki.</p></div></div>
+@if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
+@if(Message is not null){<div class="arc-feedback arc-feedback-success" role="status">@Message</div>}
+<section class="arc-panel arc-section">
+    <h2>1. Numer listu przewozowego</h2>
+    <label for="wh-tracking" class="arc-field-label">Skanuj lub wpisz numer listu</label>
+    <div class="arc-actions"><input id="wh-tracking" class="arc-input" maxlength="250" autocomplete="off" @bind="Tracking" @bind:event="oninput" @onkeydown="TrackingKey" disabled="@(Busy||Lookup is not null)" placeholder="Numer tracking" @ref="TrackingInput" />
+        <button type="button" class="arc-button" disabled="@(Busy||Lookup is not null||string.IsNullOrWhiteSpace(Tracking))" @onclick="Find">Sprawdź list</button>
+        <button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Reset">Nowe przyjęcie</button></div>
+    <p class="arc-help">Skaner pracujący jak klawiatura z końcowym Enter uruchomi wyszukiwanie. Dopasowanie jest dokładne; nie obcinamy cyfr ani zer.</p>
+</section>
+@if(Lookup is not null)
+{
+    <section class="arc-panel arc-section">
+        <h2>2. Wynik wyszukiwania · @Lookup.Tracking</h2>
+        @if(Lookup.RequiresSync)
+        {
+            <div class="arc-notice"><strong>List znaleziono w raportach, ale nie wszystkie dane są dostępne w ewidencji.</strong><span>Najpierw zsynchronizuj Vendor w Centrum importu, następnie rozpocznij nowe wyszukiwanie. Nie zapisujemy tego listu jako nieznanego.</span></div>
+        }
+        @if(Lookup.History.Count>0)
+        {
+            <div class="arc-notice"><strong>Ten numer listu ma zapisane wcześniejsze przyjęcia (do @Lookup.History.Count ostatnich)</strong><span>Nie zapisuj ponownie tych samych sztuk. Kolejne przyjęcie jest nową, fizycznie odebraną partią.</span></div>
+            <ReceiptHistoryTable History="@Lookup.History" />
+        }
+        @if(Lookup.Candidates.Count==0&&!Lookup.RequiresSync)
+        {
+            <div class="arc-notice"><strong>Nie znaleziono listu w znormalizowanych raportach Vendor</strong><span>Dodaj faktycznie odebrany produkt i ilość. VRET jest opcjonalny. Jeśli Amazon nie przekazał jeszcze danych, przyjęcie pozostanie tymczasowe.</span></div>
+            <label class="arc-field-label" for="wh-vret">VRET z dokumentu (opcjonalnie)</label><input id="wh-vret" class="arc-input" maxlength="250" @bind="ManualVret" @bind:after="RefreshLinks" disabled="@Busy" />
+        }
+        else
+        {
+            @if(Lookup.Candidates.Count>1){<p class="arc-help">List pasuje do kilku profili. Wybierz właściwy zwrot. Każdy profil przyjmuj oddzielnie.</p>}
+            @foreach(var c in Lookup.Candidates)
+            {
+                <div style="border:1px solid #d5dfe6;border-radius:8px;padding:12px;margin:8px 0">
+                    <div class="arc-actions"><strong>@c.Vret · @c.Vendor / @c.Market</strong><span>Return ID: @c.ReturnId</span>@if(Lookup.Candidates.Count>1&&Selected is null){<button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Lookup.RequiresSync)" @onclick="()=>Choose(c)">Wybierz zwrot</button>}</div>
+                    <div>@(c.Expected.Count>0?"Znaleziono produkty przypisane do listu":c.Suggested.Count>0?"List odnaleziony – dostępne produkty zwrotu do potwierdzenia":"List odnaleziony – brak danych produktowych")</div>
+                    @if(Selected?.RegisterId==c.RegisterId){<strong>Wybrany zwrot</strong>}
+                    <details><summary>Źródło i ostrzeżenia</summary>@foreach(var o in c.Observations){<div class="arc-help">@o</div>}</details>
+                </div>
+            }
+        }
+        @if(Lookup.Blg.Count>0)
+        {
+            <details><summary>Wiersze z aktualnego Excela BLG (@Lookup.Blg.Count) – informacyjnie</summary><div class="table-responsive"><table class="arc-table"><thead><tr><th>VRET</th><th>Produkt</th><th>PO</th><th>Ilość w Excelu</th><th>Status</th></tr></thead><tbody>@foreach(var r in Lookup.Blg){<tr><td>@r.Vret</td><td>@r.Product</td><td>@r.PO</td><td>@r.Quantity</td><td>@r.Status</td></tr>}</tbody></table></div></details>
+        }
+    </section>
+    @if(!Lookup.RequiresSync&&(Selected is not null||Lookup.Candidates.Count==0))
+    {
+        <section class="arc-panel arc-section">
+            <h2>3. Weryfikacja produktów</h2>
+            @if(Selected is null){<p class="arc-help">Nie znaleziono listu. Wyszukaj produkt po nazwie lub EAN, podaj ilość i zapisz.</p>}
+            else if(Selected.Expected.Count>0){<p class="arc-help">Potwierdź zgodną ilość jednym kliknięciem albo wpisz faktycznie odebraną liczbę sztuk (również 0, jeśli produktu nie ma).</p>}
+            else if(Selected.Suggested.Count>0){<div class="arc-notice"><strong>Produkty do potwierdzenia</strong><span>Amazon nie potwierdził jednoznacznie przypisania tych produktów i ilości do tego listu. Sprawdź fizycznie produkt oraz ilość. Wskazane ilości nie są deklaracją dla paczki.</span></div>}
+            else{<p class="arc-help">List istnieje, ale raporty nie zawierają produktów do potwierdzenia. Dodaj faktycznie odebrany produkt i ilość.</p>}
+            @if(Lines.Count>0)
+            {
+                <div class="table-responsive"><table class="arc-table"><thead><tr><th>Produkt BLG / EAN / PO</th><th>Ilość z Vendor</th><th>Odebrano wcześniej</th><th>Odebrano teraz</th><th>Potwierdzenie</th><th></th></tr></thead><tbody>
+                    @foreach(var l in Lines)
+                    {
+                        <tr @key="l"><td style="min-width:220px">
+                            @if(l.Expected.HasValue||l.IsSuggestion||l.MaterialCode.Length>0){<strong>@l.Product</strong><div class="arc-help">@l.MaterialCode · EAN: @l.Ean · PO: @l.PO</div>}
+                            else{<input class="arc-input" aria-label="Nazwa produktu" @bind="l.Product" @bind:after="RefreshLinks" maxlength="4000" disabled="@Busy" placeholder="Nazwa produktu (wymagana)"/><input class="arc-input" aria-label="EAN" @bind="l.Ean" @bind:after="RefreshLinks" maxlength="250" disabled="@Busy" placeholder="EAN (opcjonalnie)"/><input class="arc-input" aria-label="PO" @bind="l.PO" @bind:after="RefreshLinks" maxlength="250" disabled="@Busy" placeholder="PO (opcjonalnie)"/>}
+                            @if(l.IsSuggestion){<div class="arc-help">Kandydat z raportu – przypisanie do listu niepotwierdzone</div>}
+                            <details><summary>Stan produktu</summary><select class="arc-input" aria-label="Stan produktu" @bind="l.Condition" disabled="@Busy">@foreach(var cond in WarehouseReceiptService.Conditions){<option>@cond</option>}</select></details>
+                        </td>
+                        <td>@if(l.Expected is int declared){<strong>@declared szt.</strong>}else if(l.SuggestedQuantity is int suggested){<span>@suggested szt.*</span>}else{<span>—</span>}</td>
+                        <td>@(Prior(l)?.ToString()??"—")</td>
+                        <td style="min-width:100px"><input class="arc-input" type="number" min="0" max="1000000" aria-label="Odebrano" value="@l.Received" @onchange="e=>SetReceived(l,e)" disabled="@Busy"/></td>
+                        <td>
+                            @if(l.Expected.HasValue||l.IsSuggestion)
+                            {
+                                @if(QuickQuantity(l) is int quick){<button class="arc-button arc-button-outline" type="button" disabled="@Busy" @onclick="()=>Confirm(l,quick)">Potwierdź @quick szt.</button>}
+                                <button class="arc-button arc-button-outline" type="button" disabled="@Busy" @onclick="()=>Confirm(l,0)">Nie odebrano</button>
+                                @if(l.Checked){<div class="arc-help">Sprawdzono: @l.Received szt.</div>}else{<div class="arc-help">Do sprawdzenia</div>}
+                                @if(l.Expected is int exp&&Prior(l) is long prior){<div class="arc-help">Różnica łączna: @(prior+l.Received-exp)</div>}
+                            }
+                            else{<span>Dodany produkt</span>}
+                        </td>
+                        <td>@if(!l.Expected.HasValue&&!l.IsSuggestion){<button class="arc-button arc-button-outline" type="button" disabled="@Busy" @onclick="()=>RemoveLine(l)">Usuń</button>}</td></tr>
+                    }
+                </tbody></table></div>
+            }
+            @if(Selected is not null&&(Selected.Expected.Count>0||Selected.Suggested.Count>0))
+            {
+                <button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="()=>ShowProductEntry=!ShowProductEntry">@(ShowProductEntry?"Ukryj dodawanie":"Dodaj inny odebrany produkt (opcjonalnie)")</button>
+            }
+            @if(Selected is null||(Selected.Expected.Count==0&&Selected.Suggested.Count==0)||ShowProductEntry)
+            {
+            <label for="wh-ean" class="arc-field-label">Skanuj EAN produktu</label>
+            <div class="arc-actions"><input id="wh-ean" class="arc-input" maxlength="250" @bind="Ean" @bind:event="oninput" @onkeydown="ProductKey" @ref="EanInput" disabled="@Busy" placeholder="EAN produktu" autocomplete="off"/><button type="button" class="arc-button" disabled="@(Busy||string.IsNullOrWhiteSpace(Ean))" @onclick="Scan">Dodaj 1 szt.</button><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="AddManual">Dodaj ręcznie</button></div>
+            <div style="margin:18px 0;padding:14px;border:1px solid #d5dfe6;border-radius:8px">
+                <h3>Wyszukaj produkt w kartotece BLG</h3>
+                <label for="wh-product-search" class="arc-field-label">Nazwa produktu / indeks BLG</label>
+                <div class="arc-actions">
+                    <input id="wh-product-search" class="arc-input" maxlength="250" value="@ProductSearch" @oninput="SearchChanged" @onkeydown="SearchKey" disabled="@Busy" placeholder="np. FREYA BROWN lub indeks" autocomplete="off" />
+                    <button type="button" class="arc-button arc-button-outline" disabled="@(Busy||ProductSearch.Trim().Length<2)" @onclick="FindProducts">Szukaj</button>
+                </div>
+                @if(ProductResults is not null)
+                {
+                    @if(ProductResults.Active is null){<p class="arc-help">Brak aktywnej kartoteki. Zaimportuj ją w zakładce Kartoteka materiałowa lub dodaj produkt ręcznie.</p>}
+                    else if(ProductResults.Rows.Count==0){<p class="arc-help">Nie znaleziono produktu. Zmień nazwę lub dodaj ręcznie.</p>}
+                    else
+                    {
+                        <p class="arc-help">Wybierz dokładny wariant produktu. @(ProductResults.HasMore?"Pierwsze 50 wyników – doprecyzuj nazwę, jeśli nie ma odpowiedniego produktu.":$"Wyniki: {ProductResults.Rows.Count}")</p>
+                        <div class="table-responsive" style="max-height:300px;overflow:auto">
+                            <table class="arc-table"><thead><tr><th>Produkt BLG</th><th>Indeks</th><th>EAN</th><th></th></tr></thead><tbody>
+                            @foreach(var item in ProductResults.Rows)
+                            {
+                                <tr @key="item.RowNumber"><td><strong>@item.Name</strong><div class="arc-help">@item.Brand</div></td><td>@item.Code</td><td>@(item.Barcode??"Brak poprawnego EAN")</td><td><button type="button" class="@(ChosenProduct==item?"arc-button":"arc-button arc-button-outline")" disabled="@Busy" @onclick="()=>ChooseProduct(item)">@(ChosenProduct==item?"Wybrano":"Wybierz")</button></td></tr>
+                            }
+                            </tbody></table>
+                        </div>
+                    }
+                }
+                @if(ChosenProduct is not null)
+                {
+                    <div class="arc-notice" style="margin-top:12px"><strong>@ChosenProduct.Name</strong><span>Indeks: @ChosenProduct.Code · EAN: @(ChosenProduct.Barcode??"—")</span></div>
+                    <label class="arc-field-label" for="wh-product-qty">Dodaj odebraną ilość (szt.)</label>
+                    <div class="arc-actions">
+                        <input id="wh-product-qty" class="arc-input" style="max-width:140px" type="number" min="1" max="1000000" @bind="AddQuantity" @bind:event="oninput" disabled="@Busy" />
+                        @if(ProductTargets.Count<=1)
+                        {
+                            <button type="button" class="arc-button" disabled="@(Busy||!ValidAddQuantity)" @onclick="()=>AddCatalogProduct(null)">Dodaj produkt</button>
+                        }
+                    </div>
+                    @if(ProductTargets.Count>1)
+                    {
+                        <p class="arc-help">Produkt pasuje do kilku wierszy. Wybierz właściwą pozycję PO, aby zwiększyć jej ilość.</p>
+                        @foreach(var line in ProductTargets)
+                        {
+                            <div class="arc-actions" @key="line" style="margin:6px 0"><span>@line.Product · PO: @(string.IsNullOrWhiteSpace(line.PO)?"—":line.PO) · odebrano: @line.Received</span><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||!ValidAddQuantity)" @onclick="()=>AddCatalogProduct(line)">Dodaj do tej pozycji</button></div>
+                        }
+                    }
+                    @if(!ValidAddQuantity){<p class="arc-error-text">Wprowadź całkowitą ilość od 1 do 1 000 000 szt.</p>}
+                }
+                @if(ProductMessage is not null){<div class="arc-feedback @(ProductProblem?"arc-feedback-error":"arc-feedback-success")" role="status" style="margin-top:12px">@ProductMessage</div>}
+            </div>
+            }
+            @if(Selected is null && Lookup.Candidates.Count==0 && !Lookup.RequiresSync && Lines.Any(l=>l.Received>0))
+            {
+                <div style="margin:16px 0;padding:14px;border:1px solid #d5dfe6;border-radius:8px">
+                    <h3>Możliwe powiązania – Nowy w Vendor</h3>
+                    <p class="arc-help">Szukamy zwrotów bez wpisu w aktywnym Excelu BLG i bez wcześniejszego przyjęcia. Dopasowanie po EAN i ilości dotyczy całego VRET, nie numeru listu.</p>
+                    <button class="arc-button arc-button-outline" type="button" disabled="@Busy" @onclick="RefreshLinks">Sprawdź dopasowania</button>
+                    @if(LinkResult is not null && LinkKey==DraftKey())
+                    {
+                        <p>@LinkResult.Message</p>
+                        @foreach(var link in LinkResult.Candidates)
+                        {
+                            <div style="border:1px solid #d5dfe6;border-radius:8px;padding:12px;margin:8px 0" @key="link.RegisterId">
+                                <div class="arc-actions"><strong>@link.Vret · @link.Vendor / @link.Market</strong><span>@link.Date</span></div>
+                                <div>@link.ProductSummary</div>
+                                <div>PO: @link.PurchaseOrders · Ilość całego zwrotu: @link.Declared szt.</div>
+                                <div class="arc-help">@(link.FullMatch?"Zgodny zestaw produktów i ilości":"Możliwa dostawa częściowa") · @(link.HasOtherTracking?"Vendor ma inne numery listów – sprawdź dokumenty":"Brak numeru listu w profilu")</div>
+                                <button class="@(ProductLink==link?"arc-button":"arc-button arc-button-outline")" type="button" disabled="@Busy" @onclick="()=>SelectLink(link)">@(ProductLink==link?"Wybrano VRET":"Powiąż z tym VRET")</button>
+                            </div>
+                        }
+                    }
+                    @if(ProductLink is not null && LinkKey==DraftKey())
+                    {
+                        <div class="arc-notice"><strong>Wybrano @ProductLink.Vret</strong><span>Przyjęcie zostanie zapisane z ręcznym powiązaniem. Numer listu nie jest potwierdzony przez Vendor.</span></div>
+                        <button class="arc-button arc-button-outline" type="button" disabled="@Busy" @onclick="()=>ProductLink=null">Anuluj powiązanie</button>
+                    }
+                    else if(LinkResult?.Candidates.Count>0 && LinkKey==DraftKey())
+                    {<p class="arc-help">Jeśli żaden VRET nie jest pewny, zapisz przyjęcie tymczasowe bez powiązania.</p>}
+                </div>
+            }
+            <p class="arc-help">* Ilość kandydata pochodzi z raportów, ale nie jest pewną deklaracją dla listu. Wcześniejsze przyjęcia dotyczą tego samego listu, profilu, EAN i PO; przy niepełnej historii różnica nie jest wyliczana. Brak produktu może oznaczać dostawę częściową.</p>
+            <div class="arc-notice"><strong>Odebrano w tym przyjęciu: @Lines.Sum(l=>(long)l.Received) szt.</strong><span>Sprawdź ilości przed zatwierdzeniem.</span></div>
+            <label for="wh-note" class="arc-field-label">Uwagi magazynowe</label><textarea id="wh-note" class="arc-input" rows="3" maxlength="4000" @bind="Note" disabled="@Busy" placeholder="Uszkodzenia, braki, dodatkowe informacje"></textarea>
+            @if(!CanSave){<p class="arc-help">Aby zapisać, sprawdź wszystkie wskazane produkty, wpisz nazwę i dodatnią ilość dla dodatkowych pozycji oraz potwierdź co najmniej jedną odebraną sztukę.</p>}
+            <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button" disabled="@(Busy||!CanSave)" @onclick="Save">Zapisz przyjęcie</button></div>
+        </section>
+    }
+}
+<section class="arc-panel arc-section"><h2>Ostatnie przyjęcia</h2><ReceiptHistoryTable History="@Recent" /></section>
+@code {
+    private string Tracking="", Ean="", ManualVret="", Note="";
+    private string ProductSearch="",AddQuantity="1";
+    private CatalogProductSearch? ProductResults;
+    private CatalogRow? ChosenProduct;
+    private string? ProductMessage;
+    private bool ProductProblem;
+    private bool ValidAddQuantity=>int.TryParse(AddQuantity,out var qty)&&qty>=1&&qty<=1000000;
+    private IReadOnlyList<ReceiptDraftLine> ProductTargets=>ChosenProduct is null?Array.Empty<ReceiptDraftLine>():MatchingLines(ChosenProduct);
+    private ReceiptLinkSearch? LinkResult;
+    private ReceiptProductLink? ProductLink;
+    private string? LinkKey;
+    private string DraftKey()=>System.Text.Json.JsonSerializer.Serialize(new{ManualVret,Lines=Lines.Select(l=>new{l.Ean,l.Product,l.PO,l.MaterialCode,l.Received}).ToArray()});
+    private async Task RefreshLinks()
+    {
+        ProductLink=null;LinkResult=null;LinkKey=null;
+        if(Busy||Lookup is null||Lookup.RequiresSync||Selected is not null||Lookup.Candidates.Count!=0||!Lines.Any(l=>l.Received>0))return;
+        Busy=true;var key=DraftKey();
+        try{var result=await Task.Run(()=>Receipts.SuggestLinks(Lookup.Tracking,ManualVret,Lines));if(key==DraftKey()){LinkResult=result;LinkKey=key;}}
+        catch(Exception ex){Error=$"Nie można wyszukać powiązań: {ex.Message}";}
+        finally{Busy=false;}
+    }
+    private void SelectLink(ReceiptProductLink link)
+    {if(!Busy&&LinkKey==DraftKey()&&LinkResult?.Candidates.Contains(link)==true)ProductLink=link;}
+    private async Task RemoveLine(ReceiptDraftLine l){if(!Busy){Lines.Remove(l);await RefreshLinks();}}
+    private string? Error,Message;
+    private bool Busy,ShowProductEntry;
+    private bool CanSave=>Lookup is not null&&!Lookup.RequiresSync&&Lines.Count<=1000&&Lines.Any(l=>l.Received>0)&&Lines.All(l=>l.Received>=0&&l.Received<=1000000&&(!(l.Expected.HasValue||l.IsSuggestion)||l.Checked)&&((l.IsSuggestion&&l.Received==0)||(!string.IsNullOrWhiteSpace(l.Product)&&(l.Expected.HasValue||l.Received>0))));
+    private int? QuickQuantity(ReceiptDraftLine l)
+    {
+        if(Prior(l) is not long prior)return null;
+        if(l.Expected is int exp&&prior<exp)return (int)(exp-prior);
+        if(l.IsSuggestion&&l.SuggestedQuantity is int q&&prior==0&&q>0)return q;
+        return null;
+    }
+    private void Confirm(ReceiptDraftLine l,int qty){if(Busy)return;l.Received=qty;l.Checked=true;}
+    private async Task SetReceived(ReceiptDraftLine l,ChangeEventArgs e)
+    {
+        if(Busy)return;
+        if(int.TryParse(e.Value?.ToString(),out var qty)&&qty>=0&&qty<=1000000){Confirm(l,qty);Error=null;}
+        else{l.Received=-1;l.Checked=false;Error="Podaj całkowitą ilość od 0 do 1 000 000 szt.";}
+        await RefreshLinks();
+    }
+    private ReceiptLookup? Lookup;
+    private ReceiptCandidate? Selected;
+    private List<ReceiptDraftLine> Lines=[];
+    private IReadOnlyList<ReceiptHistory> Recent=[];
+    private Guid Request=Guid.NewGuid();
+    private bool FocusTracking,FocusEan;
+    private ElementReference TrackingInput,EanInput;
+    protected override void OnInitialized(){try{Recent=Receipts.Recent();}catch(Exception ex){Error=ex.Message;}}
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try{if(firstRender||FocusTracking){FocusTracking=false;await TrackingInput.FocusAsync();}else if(FocusEan){FocusEan=false;await EanInput.FocusAsync();}}catch(InvalidOperationException){}
+    }
+    private long? Prior(ReceiptDraftLine l)
+    {
+        if((!l.Expected.HasValue&&!l.IsSuggestion)||Lookup is null||Selected is null||Lookup.History.Count>=100||Lookup.History.Any(h=>h.RegisterId is null)||string.IsNullOrWhiteSpace(l.Ean)||string.IsNullOrWhiteSpace(l.PO))return null;
+        var previous=Lookup.History.Where(h=>h.RegisterId==Selected.RegisterId).SelectMany(h=>h.Lines).Where(x=>x.Received>0).ToArray();
+        if(previous.Any(x=>((Same(x.Ean,l.Ean)||(!string.IsNullOrWhiteSpace(l.MaterialCode)&&Same(x.MaterialCode,l.MaterialCode))||Same(x.Product,l.Product))
+            &&(string.IsNullOrWhiteSpace(x.PO)||string.IsNullOrWhiteSpace(x.Ean)))))return null;
+        return previous.Where(x=>Same(x.Ean,l.Ean)&&Same(x.PO,l.PO)).Sum(x=>(long)x.Received);
+    }
+    private Task TrackingKey(KeyboardEventArgs e)=>e.Key=="Enter"?Find():Task.CompletedTask;
+    private Task ProductKey(KeyboardEventArgs e)=>e.Key=="Enter"?Scan():Task.CompletedTask;
+    private async Task Find()
+    {
+        if(Busy||Lookup is not null||string.IsNullOrWhiteSpace(Tracking))return;
+        Busy=true;Error=null;Message=null;
+        try{Lookup=await Task.Run(()=>Receipts.Lookup(Tracking));if(!Lookup.RequiresSync){if(Lookup.Candidates.Count==1)Choose(Lookup.Candidates[0]);else if(Lookup.Candidates.Count==0)FocusEan=true;}}
+        catch(Exception ex){Error=ex.Message;}finally{Busy=false;}
+    }
+    private void Choose(ReceiptCandidate c)
+    {
+        if(Selected is not null||Lookup?.RequiresSync==true)return;Selected=c;
+        Lines=c.Expected.Select(x=>new ReceiptDraftLine{Ean=x.Ean,Product=x.Product,PO=x.PO,MaterialCode=x.MaterialCode,Expected=x.Quantity})
+            .Concat(c.Suggested.Select(x=>new ReceiptDraftLine{Ean=x.Ean,Product=x.Product,PO=x.PO,MaterialCode=x.MaterialCode,IsSuggestion=true,SuggestedQuantity=x.Quantity})).ToList();
+        FocusEan=Lines.Count==0;
+    }
+    private async Task Scan()
+    {
+        if(Busy||Lookup is null||string.IsNullOrWhiteSpace(Ean))return;
+        Busy=true;Error=null;Message=null;
+        try
+        {
+            var code=Ean.Trim();var found=Lines.Where(l=>string.Equals(l.Ean.Trim(),code,StringComparison.OrdinalIgnoreCase)).ToArray();
+            if(found.Length==1){if(found[0].Received<0||found[0].Received>=1000000)throw new ArgumentException("Przekroczono limit ilości.");found[0].Received++;found[0].Checked=true;Ean="";}
+            else if(found.Length>1){Error="EAN pasuje do kilku pozycji. Zwiększ ręcznie ilość przy właściwym PO.";}
+            else
+            {
+                var match=await Task.Run(()=>Catalog.Match(new[]{code}));var m=match.Matches[code];
+                if(m.Candidates.Count==1){var item=m.Candidates[0];Lines.Add(new ReceiptDraftLine{Ean=code,Product=item.Name,MaterialCode=item.Code,Received=1});Message="Produkt spoza deklaracji listu – sprawdź.";}
+                else{Lines.Add(new ReceiptDraftLine{Ean=code,Received=1});Error="Brak jednoznacznej nazwy z kartoteki. Wpisz nazwę produktu ręcznie.";}Ean="";
+            }
+        }catch(Exception ex){Error=ex.Message;}finally{Busy=false;}
+        FocusEan=true;await RefreshLinks();
+    }
+    private void SearchChanged(ChangeEventArgs args)
+    {
+        ProductSearch=args.Value?.ToString()??"";ProductResults=null;ChosenProduct=null;ProductMessage=null;AddQuantity="1";
+    }
+    private Task SearchKey(KeyboardEventArgs e)=>e.Key=="Enter"?FindProducts():Task.CompletedTask;
+    private async Task FindProducts()
+    {
+        if(Busy||Lookup is null||ProductSearch.Trim().Length<2)return;
+        Busy=true;ProductMessage=null;ProductResults=null;ChosenProduct=null;AddQuantity="1";
+        var query=ProductSearch;
+        try{ProductResults=await Task.Run(()=>Catalog.SearchProducts(query));}
+        catch(Exception ex){ProductMessage=ex.Message;ProductProblem=true;}
+        finally{Busy=false;}
+    }
+    private void ChooseProduct(CatalogRow item)
+    {
+        if(Busy||ProductResults is null||!ProductResults.Rows.Contains(item))return;
+        ChosenProduct=item;ProductMessage=null;AddQuantity="1";
+    }
+    private static bool Same(string? a,string? b)=>string.Equals((a??"").Trim(),(b??"").Trim(),StringComparison.OrdinalIgnoreCase);
+    private static bool SameMaterial(ReceiptDraftLine line,CatalogRow item)=>
+        !string.IsNullOrWhiteSpace(item.Code)&&Same(line.MaterialCode,item.Code);
+    private static bool SameBarcode(ReceiptDraftLine line,CatalogRow item)=>
+        !string.IsNullOrWhiteSpace(item.Barcode)&&Same(line.Ean,item.Barcode);
+    private IReadOnlyList<ReceiptDraftLine> MatchingLines(CatalogRow item)
+    {
+        // Never replace the identity, name, or expected quantity of an existing Vendor row.
+        // Without EAN only identical additional catalog products can be merged automatically.
+        return Lines.Where(l=>SameBarcode(l,item)
+            ? (SameMaterial(l,item)||(string.IsNullOrWhiteSpace(l.MaterialCode)&&(l.Expected.HasValue||Same(l.Product,item.Name))))
+            : (string.IsNullOrWhiteSpace(item.Barcode)&&!l.Expected.HasValue&&string.IsNullOrWhiteSpace(l.Ean)&&SameMaterial(l,item)&&Same(l.Product,item.Name))).ToArray();
+    }
+    private async Task AddCatalogProduct(ReceiptDraftLine? target)
+    {
+        if(Busy||Lookup is null||ChosenProduct is not CatalogRow item||!ValidAddQuantity)return;
+        var quantity=int.Parse(AddQuantity);ProductMessage=null;ProductProblem=false;
+        var candidates=MatchingLines(item);
+        if(target is not null&&!candidates.Contains(target)){ProductProblem=true;ProductMessage="Pozycja została zmieniona. Wybierz ponownie.";return;}
+        if(target is null&&candidates.Count>1){ProductProblem=true;ProductMessage="Wybierz właściwy wiersz PO.";return;}
+        if(target is null&&candidates.Count==1)target=candidates[0];
+        // Identical barcode with a different material index, or the same index with a different
+        // barcode, is an identity conflict. Do not silently duplicate or allocate the receipt.
+        if(Lines.Any(l=>(SameBarcode(l,item)||SameMaterial(l,item))&&!candidates.Contains(l)))
+        {
+            ProductProblem=true;ProductMessage="Ten EAN lub indeks występuje już z innymi danymi. Sprawdź właściwy wariant i PO w tabeli przyjęcia; ilość możesz wpisać bezpośrednio w odpowiednim wierszu.";return;
+        }
+        if(target is not null)
+        {
+            if(target.Received<0||(long)target.Received+quantity>1000000){ProductProblem=true;ProductMessage="Przekroczono limit ilości w wierszu.";return;}
+            target.Received+=quantity;target.Checked=true;
+        }
+        else
+        {
+            if(Lines.Count>=1000){ProductProblem=true;ProductMessage="Przekroczono limit 1000 pozycji przyjęcia.";return;}
+            Lines.Add(new ReceiptDraftLine{Product=item.Name,MaterialCode=item.Code,Ean=item.Barcode??"",Received=quantity});
+        }
+        ProductMessage=$"Dodano {quantity} szt. – {item.Name}.";
+        ProductSearch="";ProductResults=null;ChosenProduct=null;AddQuantity="1";await RefreshLinks();
+    }
+    private void AddManual(){if(!Busy&&Lines.Count<1000){LinkResult=null;ProductLink=null;Lines.Add(new ReceiptDraftLine{Received=1});}}
+    private async Task Save()
+    {
+        if(Busy||Lookup is null||!CanSave)return;Busy=true;Error=null;Message=null;
+        try
+        {
+            var id=await Task.Run(()=>Receipts.Save(Request,Lookup,Selected,ManualVret,Note,Lines.Where(l=>!l.IsSuggestion||l.Received>0).ToArray(),LinkKey==DraftKey()?ProductLink:null));
+            Reset();Message=$"Zapisano przyjęcie #{id}.";
+            Recent=Receipts.Recent();
+        }catch(Exception ex){Error=ex.Message;}finally{Busy=false;}
+    }
+    private void Reset(){LinkResult=null;ProductLink=null;LinkKey=null;Lookup=null;Selected=null;Lines=[];Tracking="";Ean="";ManualVret="";Note="";Error=null;Message=null;Request=Guid.NewGuid();FocusTracking=true;FocusEan=false;ShowProductEntry=false;ProductSearch="";AddQuantity="1";ProductResults=null;ChosenProduct=null;ProductMessage=null;ProductProblem=false;}
+}

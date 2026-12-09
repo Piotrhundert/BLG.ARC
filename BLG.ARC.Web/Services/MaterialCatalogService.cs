@@ -9,6 +9,7 @@ namespace BLG.ARC.Web.Services;
 public sealed record CatalogImport(long Id,string FileName,string ImportedUtc,string SheetName,int Rows,int Indexed,int Missing,int Invalid);
 public sealed record CatalogRow(long RowNumber,string Code,string Name,string Brand,string RawBarcode,string? Barcode,string Status);
 public sealed record CatalogPage(CatalogImport? Active,int Ambiguous,int Filtered,IReadOnlyList<CatalogRow> Rows,IReadOnlyList<CatalogImport> History);
+public sealed record CatalogProductSearch(CatalogImport? Active,IReadOnlyList<CatalogRow> Rows,bool HasMore);
 public sealed record CatalogImportResult(CatalogImport Import,bool Duplicate);
 public sealed record MaterialMatch(string Ean,string Status,IReadOnlyList<CatalogRow> Candidates);
 public sealed record MaterialMatchSet(CatalogImport? Active,IReadOnlyDictionary<string,MaterialMatch> Matches);
@@ -184,6 +185,31 @@ public sealed class MaterialCatalogService(ArcDatabaseService database, ArcStora
         var rows=new List<CatalogRow>();using(var cmd=Cmd(c,tx,"SELECT "+RowColumns+" FROM MaterialCatalogRows"+where+" ORDER BY RowNumber LIMIT $size OFFSET $offset;",("$id",active.Id),("$q",q),("$status",status),("$size",Math.Clamp(size,1,100)),("$offset",Math.Max(0,offset))))using(var r=cmd.ExecuteReader())while(r.Read())rows.Add(ReadRow(r));
         tx.Commit();return new(active,conflicts,total,rows,history);
     }
+    // Warehouse lookup: current catalog only, including products without a valid barcode.
+    // SearchText was stored using invariant uppercase during catalog import.
+    public CatalogProductSearch SearchProducts(string query)
+    {
+        var q=(query??"").Trim().ToUpperInvariant();
+        if(q.Length<2||q.Length>250)throw new ArgumentException("Wpisz od 2 do 250 znaków nazwy lub indeksu.");
+        var terms=q.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToArray();
+        if(terms.Length>12)throw new ArgumentException("Wpisz krótszą nazwę (do 12 słów).");
+        using var c=Open();using var tx=c.BeginTransaction(deferred:true);var active=Active(c,tx);
+        if(active is null){tx.Commit();return new(null,[],false);}
+        var filter=string.Join(" AND ",terms.Select((_,i)=>$"instr(SearchText,$t{i})>0"));
+        using var cmd=Cmd(c,tx,"""
+            SELECT MIN(RowNumber),MaterialCode,MaterialName,Brand,RawBarcode,Barcode,BarcodeStatus
+            FROM MaterialCatalogRows
+            WHERE ImportId=$id AND trim(MaterialName)<>'' AND
+            """+" "+filter+" "+"""
+             GROUP BY MaterialCode,MaterialName,Brand,RawBarcode,Barcode,BarcodeStatus
+            ORDER BY MaterialName COLLATE NOCASE,MaterialCode,MIN(RowNumber)
+            LIMIT 51;
+            """,("$id",active.Id));
+        for(int i=0;i<terms.Length;i++)cmd.Parameters.AddWithValue($"$t{i}",terms[i]);
+        var rows=new List<CatalogRow>();using(var r=cmd.ExecuteReader())while(r.Read())rows.Add(ReadRow(r));
+        tx.Commit();return new(active,rows.Take(50).ToArray(),rows.Count>50);
+    }
+
     public MaterialMatchSet Match(IEnumerable<string> values)
     {
         var requested=values.Select(x=>(x??"").Trim()).Distinct(StringComparer.Ordinal).ToArray();

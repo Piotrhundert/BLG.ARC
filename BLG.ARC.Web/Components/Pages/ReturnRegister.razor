@@ -68,6 +68,7 @@
         {
             @if(VersionId!=detail.Versions[0].Id){<p style="color:#985909"><strong>Oglądasz wcześniejszą wersję Vendor.</strong> Status obsługi i Excel BLG są aktualne.</p>}
             <RegisterOperationalDetails @key="(detail.Entry.Id, VersionId)" Profile="@current" Matches="@ProductMatches" RegisterId="@detail.Entry.Id" />
+            <RegisterWarehouseHistory RegisterId="@detail.Entry.Id" />
         }
         <div class="arc-divider"></div>
         <details style="margin-top:16px"><summary class="arc-text-link"><strong>Historia obsługi i wersje źródłowe</strong></summary>

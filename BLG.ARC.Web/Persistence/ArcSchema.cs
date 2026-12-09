@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Persistence;
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
 internal static class ArcSchema
 {
-    public const int Version = 6;
+    public const int Version = 7;
 
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
@@ -246,5 +246,36 @@ internal static class ArcSchema
         CREATE INDEX IX_BlgReturnRows_Tracking ON BlgReturnRows(ImportId,Tracking);
         CREATE INDEX IX_BlgReturnRows_Date ON BlgReturnRows(ImportId,ReturnDate);
         PRAGMA user_version=6;
+        """;
+    // Warehouse receipts: independent physical events, never overwritten by Vendor sync.
+    public const string UpgradeVersion6To7 = """
+        CREATE TABLE WarehouseReceipts (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            RequestId TEXT NOT NULL UNIQUE,
+            Tracking TEXT NOT NULL CHECK(length(Tracking)>0),
+            RegisterId INTEGER NULL REFERENCES ReturnRegister(Id) ON DELETE RESTRICT,
+            SnapshotId INTEGER NULL REFERENCES RegisterSnapshots(Id) ON DELETE RESTRICT,
+            Vret TEXT NOT NULL,
+            SavedUtc TEXT NOT NULL,
+            SourceStatus TEXT NOT NULL,
+            Note TEXT NOT NULL,
+            CHECK((RegisterId IS NULL)=(SnapshotId IS NULL))
+        );
+        CREATE INDEX IX_WarehouseReceipts_Tracking ON WarehouseReceipts(Tracking,Id);
+        CREATE INDEX IX_WarehouseReceipts_Register ON WarehouseReceipts(RegisterId,Id);
+        CREATE TABLE WarehouseReceiptLines (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ReceiptId INTEGER NOT NULL REFERENCES WarehouseReceipts(Id) ON DELETE RESTRICT,
+            Ean TEXT NOT NULL,
+            Product TEXT NOT NULL CHECK(length(Product)>0),
+            MaterialCode TEXT NOT NULL,
+            PurchaseOrder TEXT NOT NULL,
+            Expected INTEGER NULL CHECK(Expected>=0),
+            Received INTEGER NOT NULL CHECK(Received>=0),
+            Condition TEXT NOT NULL,
+            CHECK(Expected IS NOT NULL OR Received>0)
+        );
+        CREATE INDEX IX_WarehouseReceiptLines_Receipt ON WarehouseReceiptLines(ReceiptId);
+        PRAGMA user_version=7;
         """;
 }

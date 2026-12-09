@@ -158,7 +158,7 @@ public sealed class ArcStorageService : IDisposable
             {
                 oldDb.Open();newDb.Open();oldDb.BackupDatabase(newDb);
                 using var cmd=newDb.CreateCommand();cmd.CommandText="PRAGMA user_version;";
-                if(Convert.ToInt32(cmd.ExecuteScalar())!=ArcSchema.Version)throw new InvalidDataException("Nieobsługiwana wersja kopiowanej bazy.");
+                if(Convert.ToInt32(cmd.ExecuteScalar()) is not (6 or ArcSchema.Version))throw new InvalidDataException("Nieobsługiwana wersja kopiowanej bazy.");
                 cmd.CommandText="PRAGMA quick_check;";using(var r=cmd.ExecuteReader()){if(!r.Read()||r.GetString(0)!="ok"||r.Read())throw new InvalidDataException("Kopia nie przeszła kontroli SQLite.");}
                 cmd.CommandText="PRAGMA foreign_key_check;";using(var r=cmd.ExecuteReader()){if(r.Read())throw new InvalidDataException("Kopia ma naruszone klucze obce.");}
                 cmd.CommandText="PRAGMA journal_mode=DELETE;";if(!string.Equals(Convert.ToString(cmd.ExecuteScalar()),"delete",StringComparison.OrdinalIgnoreCase))throw new IOException("Nie udało się zamknąć dziennika kopii.");

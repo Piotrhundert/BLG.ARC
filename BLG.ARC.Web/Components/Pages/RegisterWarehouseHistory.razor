@@ -1,0 +1,13 @@
+@using BLG.ARC.Web.Services
+@inject WarehouseReceiptService Receipts
+<h3>Przyjęcia magazynowe</h3>
+@if(Error is not null){<div class="arc-feedback arc-feedback-error">@Error</div>}
+else{<ReceiptHistoryTable History="@History" />}
+<p class="arc-help">Zapisane zdarzenia fizyczne przypisane do tego profilu. Przyjęcia tymczasowe bez profilu są widoczne w module magazynowym.</p>
+<a href="warehouse-receipts" class="arc-button arc-button-outline">Przyjęcia magazynowe</a>
+@code{
+    [Parameter] public long RegisterId {get;set;}
+    private IReadOnlyList<ReceiptHistory> History=[];
+    private string? Error;
+    protected override void OnParametersSet(){try{History=Receipts.ForRegister(RegisterId);Error=null;}catch(Exception ex){Error=ex.Message;}}
+}

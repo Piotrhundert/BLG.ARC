@@ -1,0 +1,24 @@
+@using BLG.ARC.Web.Services
+@if(History.Count==0){<div class="arc-empty">Brak zapisanych przyjęć.</div>}
+else
+{
+    <div class="table-responsive"><table class="arc-table"><thead><tr><th>Przyjęcie</th><th>List / VRET</th><th>Odebrano</th><th>Status zapisu</th><th>Produkty</th></tr></thead><tbody>
+    @foreach(var h in History)
+    {
+        <tr><td>#@h.Id<div class="arc-help">@(DateTimeOffset.TryParse(h.SavedUtc,out var date)?date.ToLocalTime().ToString("dd.MM.yyyy HH:mm"):h.SavedUtc)</div></td><td>@h.Tracking<div>@h.Vret</div></td><td>@h.Lines.Sum(l=>(long)l.Received) szt.</td><td>@h.Status</td><td><button type="button" class="arc-button arc-button-outline" @onclick="()=>Selected=h">Szczegóły</button></td></tr>
+    }
+    </tbody></table></div>
+}
+@if(Selected is ReceiptHistory detail)
+{
+    <ArcDetailDialog Title="Szczegóły przyjęcia" OnClose="Close">
+        <p><strong>Przyjęcie #@detail.Id · @detail.Tracking</strong> · @detail.Vret</p><p>@detail.Status</p>
+        <div class="table-responsive"><table class="arc-table"><thead><tr><th>Produkt / indeks</th><th>EAN / PO</th><th>Vendor</th><th>Odebrano</th><th>Stan</th></tr></thead><tbody>@foreach(var l in detail.Lines){<tr><td>@l.Product<div class="arc-help">@l.MaterialCode</div></td><td>@l.Ean<div>@l.PO</div></td><td>@(l.Expected?.ToString()??"—")</td><td>@l.Received</td><td>@l.Condition</td></tr>}</tbody></table></div>
+        @if(!string.IsNullOrWhiteSpace(detail.Note)){<p><strong>Uwagi:</strong> @detail.Note</p>}
+    </ArcDetailDialog>
+}
+@code {
+    [Parameter] public IReadOnlyList<ReceiptHistory> History {get;set;}=[];
+    private ReceiptHistory? Selected;
+    private void Close()=>Selected=null;
+}
