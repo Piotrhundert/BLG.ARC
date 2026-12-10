@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Persistence;
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
 internal static class ArcSchema
 {
-    public const int Version = 7;
+    public const int Version = 8;
 
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
@@ -277,5 +277,84 @@ internal static class ArcSchema
         );
         CREATE INDEX IX_WarehouseReceiptLines_Receipt ON WarehouseReceiptLines(ReceiptId);
         PRAGMA user_version=7;
+        """;
+    // ARC-017: shared operational identities. Sources remain immutable; no receipt or Excel quantity is copied.
+    public const string UpgradeVersion7To8 = """
+        CREATE TABLE OperationalCases (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            RegisterId INTEGER NULL UNIQUE REFERENCES ReturnRegister(Id) ON DELETE RESTRICT,
+            OriginReceiptId INTEGER NULL UNIQUE REFERENCES WarehouseReceipts(Id) ON DELETE RESTRICT,
+            CreatedUtc TEXT NOT NULL,
+            Stage TEXT NOT NULL DEFAULT 'Unclassified' CHECK(Stage IN ('Unclassified','NewVendor','WaitingReceipt','WaitingVendor','ConfirmVendor','Review','Verified','DisputePending','DisputeSent','CorrectionReady','CorrectionIssued')),
+            Revision INTEGER NOT NULL DEFAULT 0 CHECK(Revision>=0),
+            CHECK((RegisterId IS NULL)<>(OriginReceiptId IS NULL))
+        );
+        CREATE TABLE OperationalReceiptLinks (
+            ReceiptId INTEGER PRIMARY KEY REFERENCES WarehouseReceipts(Id) ON DELETE RESTRICT,
+            CaseId INTEGER NOT NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            LinkedUtc TEXT NOT NULL
+        );
+        CREATE INDEX IX_OperationalReceiptLinks_Case ON OperationalReceiptLinks(CaseId);
+        -- Reserved for explicit, version-specific BLG confirmations. Never seed from heuristic matching.
+        CREATE TABLE OperationalBlgLinks (
+            BlgRowId INTEGER PRIMARY KEY REFERENCES BlgReturnRows(Id) ON DELETE RESTRICT,
+            CaseId INTEGER NOT NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            ConfirmedUtc TEXT NOT NULL,
+            Evidence TEXT NOT NULL CHECK(length(trim(Evidence))>0)
+        );
+        CREATE INDEX IX_OperationalBlgLinks_Case ON OperationalBlgLinks(CaseId);
+        CREATE TABLE OperationalCaseEvents (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            CaseId INTEGER NOT NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            RecordedUtc TEXT NOT NULL,
+            EventType TEXT NOT NULL,
+            ReceiptId INTEGER NULL REFERENCES WarehouseReceipts(Id) ON DELETE RESTRICT,
+            Detail TEXT NOT NULL
+        );
+        CREATE INDEX IX_OperationalCaseEvents_Case ON OperationalCaseEvents(CaseId,Id);
+        CREATE TRIGGER TR_OperationalCases_Created AFTER INSERT ON OperationalCases BEGIN
+            INSERT INTO OperationalCaseEvents(CaseId,RecordedUtc,EventType,Detail)
+            VALUES(NEW.Id,strftime('%Y-%m-%dT%H:%M:%fZ','now'),'CaseCreated',
+                CASE WHEN NEW.RegisterId IS NOT NULL THEN 'Profil Vendor' ELSE 'Przyjęcie bez profilu' END);
+        END;
+        CREATE TRIGGER TR_OperationalReceiptLinks_Added AFTER INSERT ON OperationalReceiptLinks BEGIN
+            INSERT INTO OperationalCaseEvents(CaseId,RecordedUtc,EventType,ReceiptId,Detail)
+            VALUES(NEW.CaseId,strftime('%Y-%m-%dT%H:%M:%fZ','now'),'ReceiptLinked',NEW.ReceiptId,'Zachowano istniejące powiązanie źródłowe');
+        END;
+        INSERT INTO OperationalCases(RegisterId,CreatedUtc)
+            SELECT Id,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM ReturnRegister ORDER BY Id;
+        INSERT INTO OperationalCases(OriginReceiptId,CreatedUtc)
+            SELECT Id,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM WarehouseReceipts WHERE RegisterId IS NULL ORDER BY Id;
+        INSERT INTO OperationalReceiptLinks(ReceiptId,CaseId,LinkedUtc)
+            SELECT w.Id,c.Id,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM WarehouseReceipts w
+            JOIN OperationalCases c ON c.RegisterId=w.RegisterId OR c.OriginReceiptId=w.Id;
+        -- Same transaction as existing services, including a rollback of the original receipt on error.
+        CREATE TRIGGER TR_OperationalCases_Vendor AFTER INSERT ON ReturnRegister BEGIN
+            INSERT INTO OperationalCases(RegisterId,CreatedUtc)
+            VALUES(NEW.Id,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+        END;
+        CREATE TRIGGER TR_OperationalCases_Receipt AFTER INSERT ON WarehouseReceipts BEGIN
+            INSERT INTO OperationalCases(OriginReceiptId,CreatedUtc)
+                SELECT NEW.Id,strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE NEW.RegisterId IS NULL;
+            INSERT INTO OperationalReceiptLinks(ReceiptId,CaseId,LinkedUtc)
+                VALUES(NEW.Id,(SELECT Id FROM OperationalCases WHERE RegisterId=NEW.RegisterId OR OriginReceiptId=NEW.Id),
+                    strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+        END;
+        -- A source-only candidate, not an accepted operational link. Market conflicts block the suggestion.
+        CREATE INDEX IX_ReturnRegister_OperationalVret ON ReturnRegister(Vret,VendorCode);
+        CREATE VIEW OperationalActiveBlgCandidates AS
+            SELECT b.Id AS BlgRowId,b.ImportId,b.RowNumber,b.Vret,b.VendorCode,b.Market,b.Tracking,b.Product,
+                count(r.Id) AS CandidateCount,
+                CASE WHEN count(r.Id)=1 AND max(CASE WHEN b.Market IN ('DE','FR','BE','SE','NL','PL','UK','ES','IT')
+                       AND b.Market=r.Market THEN 1 ELSE 0 END)=1 THEN max(c.Id) END AS CandidateCaseId,
+                l.CaseId AS ConfirmedCaseId
+            FROM BlgReturnRows b
+            LEFT JOIN ReturnRegister r ON substr(b.Vret,1,4)='VRET' AND length(b.Vret)>4 AND b.VendorCode<>''
+                AND r.Vret=b.Vret AND r.VendorCode=b.VendorCode
+            LEFT JOIN OperationalCases c ON c.RegisterId=r.Id
+            LEFT JOIN OperationalBlgLinks l ON l.BlgRowId=b.Id
+            WHERE b.ImportId=(SELECT max(Id) FROM BlgReturnImports)
+            GROUP BY b.Id;
+        PRAGMA user_version=8;
         """;
 }

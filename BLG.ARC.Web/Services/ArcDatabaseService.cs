@@ -143,6 +143,21 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
                     }
                     migration.Commit();
                 }
+                // ARC-017: additive operational model (v7 -> v8).
+                if (version == 7)
+                {
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 7)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion7To8;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
                 if (version != ArcSchema.Version)
                     throw new InvalidOperationException($"Nieobsługiwana wersja schematu: {version}. Oczekiwano {ArcSchema.Version}. Nie zmieniono danych.");
 
