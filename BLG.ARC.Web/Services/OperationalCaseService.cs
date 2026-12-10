@@ -54,7 +54,7 @@ public sealed class OperationalCaseService(ArcDatabaseService database)
                 v.Declared,v.Items,
                 (SELECT count(*) FROM OperationalReceiptLinks l WHERE l.CaseId=o.Id),
                 (SELECT sum(p.Received) FROM OperationalReceiptLinks l JOIN WarehouseReceiptLines p ON p.ReceiptId=l.ReceiptId WHERE l.CaseId=o.Id),
-                coalesce((SELECT w.Tracking FROM OperationalReceiptLinks l JOIN WarehouseReceipts w ON w.Id=l.ReceiptId WHERE l.CaseId=o.Id ORDER BY w.Id DESC LIMIT 1),''),o.Stage
+                coalesce((SELECT w.Tracking FROM OperationalReceiptLinks l JOIN WarehouseReceipts w ON w.Id=l.ReceiptId WHERE l.CaseId=o.Id ORDER BY w.Id DESC LIMIT 1),''),coalesce((SELECT q.EffectiveStage FROM OperationalQueue q WHERE q.CaseId=o.Id),o.Stage)
             """+" "+fromSql+" ORDER BY o.Id DESC LIMIT $size OFFSET $offset;"))
         {
             Bind(cmd);cmd.Parameters.AddWithValue("$size",PageSize);cmd.Parameters.AddWithValue("$offset",offset);

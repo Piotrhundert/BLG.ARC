@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Persistence;
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
 internal static class ArcSchema
 {
-    public const int Version = 9;
+    public const int Version = 14;
 
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
@@ -421,5 +421,196 @@ internal static class ArcSchema
             FROM sources a JOIN tracks t ON t.Tracking=upper(trim(a.Tracking)) AND t.Tracking<>''
             JOIN latest l ON l.CaseId=t.CaseId GROUP BY a.Source,a.SourceId;
         PRAGMA user_version=9;
+        """;
+    public const string UpgradeVersion9To10 = """
+        CREATE TABLE OperationalVendorTransfers (
+            CaseId INTEGER PRIMARY KEY REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            SnapshotId INTEGER NOT NULL REFERENCES RegisterSnapshots(Id) ON DELETE RESTRICT,
+            AddedUtc TEXT NOT NULL
+        );
+        CREATE VIEW OperationalLatestProfiles AS
+            SELECT o.Id AS CaseId,o.RegisterId,o.Stage,o.Revision,o.CreatedUtc,r.Vret,r.ReturnId,r.VendorCode,r.Market,r.Declared,r.Items,r.QuantityStatus,r.SourceStatus,r.SearchText,s.Id AS SnapshotId,s.ProfileJson,r.SourceChangedUtc
+            FROM OperationalCases o JOIN ReturnRegister r ON r.Id=o.RegisterId
+            JOIN RegisterSnapshots s ON s.Id=(SELECT max(Id) FROM RegisterSnapshots WHERE RegisterId=r.Id)
+            WHERE o.SupersededByCaseId IS NULL;
+        CREATE VIEW OperationalProfileTracks AS
+            SELECT CaseId,upper(trim(json_extract(t.value,'$.TrackingId'))) AS Tracking FROM OperationalLatestProfiles,json_each(ProfileJson,'$.Tracking') t
+            WHERE trim(coalesce(json_extract(t.value,'$.TrackingId'),''))<>''
+            UNION
+            SELECT CaseId,upper(trim(json_extract(i.value,'$.Fields.TrackingNumber'))) FROM OperationalLatestProfiles,json_each(ProfileJson,'$.Items') f,json_each(f.value,'$.Rows') i
+            WHERE trim(coalesce(json_extract(i.value,'$.Fields.TrackingNumber'),''))<>'';
+        CREATE VIEW OperationalCaseFacts AS
+            WITH active_excel AS MATERIALIZED (SELECT * FROM OperationalBlgVendor WHERE ImportId=(SELECT max(Id) FROM BlgReturnImports)),
+            tracks AS MATERIALIZED (SELECT * FROM OperationalProfileTracks),
+            receipt_stats AS (SELECT l.CaseId,count(DISTINCT w.Id) AS ReceiptCount,coalesce(sum(p.Received),0) AS Received,coalesce(max(w.Id),0) AS LastReceipt
+                FROM OperationalReceiptLinks l JOIN WarehouseReceipts w ON w.Id=l.ReceiptId LEFT JOIN WarehouseReceiptLines p ON p.ReceiptId=w.Id GROUP BY l.CaseId),
+            excel_matches AS (SELECT p.CaseId,e.Id FROM OperationalLatestProfiles p JOIN active_excel e ON e.Vret=p.Vret AND trim(p.Vret)<>'' 
+                UNION SELECT t.CaseId,e.Id FROM tracks t JOIN active_excel e ON upper(trim(e.Tracking))=t.Tracking
+                UNION SELECT l.CaseId,e.Id FROM OperationalBlgLinks l JOIN active_excel e ON e.Id=l.BlgRowId),
+            receipt_candidates AS (SELECT t.CaseId,l.ReceiptId FROM tracks t JOIN WarehouseReceipts w ON upper(trim(w.Tracking))=t.Tracking JOIN OperationalReceiptLinks l ON l.ReceiptId=w.Id WHERE l.CaseId<>t.CaseId
+                UNION SELECT p.CaseId,w.Id FROM OperationalLatestProfiles p JOIN WarehouseReceipts w ON trim(p.Vret)<>'' AND upper(trim(w.Vret))=p.Vret JOIN OperationalReceiptLinks l ON l.ReceiptId=w.Id WHERE l.CaseId<>p.CaseId)
+            SELECT o.Id AS CaseId,o.RegisterId,o.Stage,o.Revision,o.CreatedUtc,coalesce(p.Vret,w.Vret,'') AS Vret,coalesce(p.ReturnId,'') AS ReturnId,coalesce(p.VendorCode,'') AS VendorCode,coalesce(p.Market,'') AS Market,p.Declared,p.Items,coalesce(p.QuantityStatus,'') AS QuantityStatus,coalesce(p.SourceStatus,'') AS SourceStatus,p.SnapshotId,
+                coalesce(p.SearchText,'') AS SearchText,coalesce(p.SourceChangedUtc,w.SavedUtc,o.CreatedUtc) AS EntryDate,
+                coalesce(rs.ReceiptCount,0) AS ReceiptCount,CASE WHEN rs.ReceiptCount>0 THEN rs.Received END AS Received,coalesce(rs.LastReceipt,0) AS LastReceipt,
+                (SELECT count(*) FROM excel_matches e WHERE e.CaseId=o.Id) AS ExcelCount,
+                (SELECT count(*) FROM receipt_candidates e WHERE e.CaseId=o.Id) AS CandidateReceipts,
+                (SELECT count(*) FROM OperationalPendingVendorLinks q WHERE q.Source='ARC' AND q.SourceId=o.OriginReceiptId) AS PendingReceipt,
+                tr.AddedUtc AS TransferredUtc,
+                coalesce((SELECT group_concat(Tracking,' / ') FROM (SELECT Tracking FROM tracks WHERE CaseId=o.Id UNION SELECT upper(trim(w2.Tracking)) FROM OperationalReceiptLinks l JOIN WarehouseReceipts w2 ON w2.Id=l.ReceiptId WHERE l.CaseId=o.Id)), '') AS Tracking,
+                coalesce((SELECT group_concat(Product,' / ') FROM (SELECT DISTINCT json_extract(i.value,'$.Fields.Product') AS Product FROM json_each(p.ProfileJson,'$.Items') f,json_each(f.value,'$.Rows') i UNION SELECT DISTINCT x.Product FROM OperationalReceiptLinks l JOIN WarehouseReceiptLines x ON x.ReceiptId=l.ReceiptId WHERE l.CaseId=o.Id)), '') AS Products
+            FROM OperationalCases o LEFT JOIN OperationalLatestProfiles p ON p.CaseId=o.Id LEFT JOIN WarehouseReceipts w ON w.Id=o.OriginReceiptId LEFT JOIN receipt_stats rs ON rs.CaseId=o.Id LEFT JOIN OperationalVendorTransfers tr ON tr.CaseId=o.Id
+            WHERE o.SupersededByCaseId IS NULL;
+        CREATE VIEW OperationalQueue AS
+            SELECT f.*,CASE
+                WHEN RegisterId IS NULL THEN CASE WHEN PendingReceipt>0 THEN 'ConfirmVendor' ELSE 'WaitingVendor' END
+                WHEN SnapshotId IS NULL OR Market NOT IN ('DE','FR','BE','SE','NL','PL','UK','ES','IT') OR substr(Vret,1,4)<>'VRET' OR length(Vret)<=4 OR instr(Vret,',')>0 OR CandidateReceipts>0 OR EXISTS(SELECT 1 FROM OperationalLatestProfiles p WHERE p.CaseId<>f.CaseId AND p.Vret=f.Vret AND p.VendorCode=f.VendorCode) THEN 'Review'
+                WHEN ReceiptCount>0 THEN CASE WHEN Stage='Verified' THEN 'Verified' ELSE 'Review' END
+                WHEN ExcelCount>0 THEN 'Review'
+                WHEN TransferredUtc IS NOT NULL THEN 'WaitingReceipt'
+                ELSE 'NewVendor' END AS EffectiveStage
+            FROM OperationalCaseFacts f;
+
+        PRAGMA user_version=10;
+        """;
+    public const string UpgradeVersion10To11 = """
+        CREATE TABLE OperationalDisputes (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            CaseId INTEGER NOT NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            SnapshotId INTEGER NOT NULL REFERENCES RegisterSnapshots(Id) ON DELETE RESTRICT,
+            Market TEXT NOT NULL CHECK(Market IN ('DE','FR','BE','SE','NL','PL','UK','ES','IT')),
+            VendorCode TEXT NOT NULL,
+            CreatedUtc TEXT NOT NULL,
+            Evidence TEXT NOT NULL CHECK(json_valid(Evidence)),
+            Note TEXT NOT NULL,
+            Status TEXT NOT NULL DEFAULT 'Pending' CHECK(Status IN ('Pending','Sent','Closed')),
+            Number TEXT NULL,
+            UpdatedUtc TEXT NOT NULL,
+            CHECK(Status='Pending' OR length(trim(coalesce(Number,'')))>0)
+        );
+        CREATE UNIQUE INDEX IX_OperationalDisputes_Open ON OperationalDisputes(CaseId) WHERE Status<>'Closed';
+        CREATE UNIQUE INDEX IX_OperationalDisputes_Number ON OperationalDisputes(Market,VendorCode,Number) WHERE Number IS NOT NULL;
+        ALTER TABLE OperationalDisputes ADD COLUMN Resolution TEXT NULL;
+        DROP VIEW OperationalQueue;
+        CREATE VIEW OperationalQueue AS
+            SELECT f.*,CASE
+                WHEN EXISTS(SELECT 1 FROM OperationalDisputes d WHERE d.CaseId=f.CaseId AND d.Status='Sent') THEN 'DisputeSent'
+                WHEN EXISTS(SELECT 1 FROM OperationalDisputes d WHERE d.CaseId=f.CaseId AND d.Status='Pending') THEN 'DisputePending'
+                WHEN RegisterId IS NULL THEN CASE WHEN PendingReceipt>0 THEN 'ConfirmVendor' ELSE 'WaitingVendor' END
+                WHEN SnapshotId IS NULL OR Market NOT IN ('DE','FR','BE','SE','NL','PL','UK','ES','IT') OR substr(Vret,1,4)<>'VRET' OR length(Vret)<=4 OR instr(Vret,',')>0 OR CandidateReceipts>0 OR EXISTS(SELECT 1 FROM OperationalLatestProfiles p WHERE p.CaseId<>f.CaseId AND p.Vret=f.Vret AND p.VendorCode=f.VendorCode) THEN 'Review'
+                WHEN ReceiptCount>0 THEN CASE WHEN Stage='Verified' THEN 'Verified' ELSE 'Review' END
+                WHEN ExcelCount>0 THEN 'Review'
+                WHEN TransferredUtc IS NOT NULL THEN 'WaitingReceipt'
+                ELSE 'NewVendor' END AS EffectiveStage
+            FROM OperationalCaseFacts f;
+
+        PRAGMA user_version=11;
+        """;
+    public const string UpgradeVersion11To12 = """
+        CREATE TABLE OperationalVerifications (
+            CaseId INTEGER PRIMARY KEY REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            SnapshotId INTEGER NOT NULL REFERENCES RegisterSnapshots(Id) ON DELETE RESTRICT,
+            VerifiedUtc TEXT NOT NULL,
+            Fingerprint TEXT NOT NULL,
+            LastReceipt INTEGER NOT NULL,
+            ExcelImportId INTEGER NOT NULL,
+            Evidence TEXT NOT NULL CHECK(json_valid(Evidence))
+        );
+
+        PRAGMA user_version=12;
+        """;
+    public const string UpgradeVersion12To13 = """
+        CREATE TABLE OperationalCorrections (
+            CaseId INTEGER PRIMARY KEY REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            SnapshotId INTEGER NOT NULL REFERENCES RegisterSnapshots(Id) ON DELETE RESTRICT,
+            Market TEXT NOT NULL,
+            VendorCode TEXT NOT NULL,
+            Fingerprint TEXT NOT NULL,
+            LastReceipt INTEGER NOT NULL,
+            ExcelImportId INTEGER NOT NULL,
+            PreparedUtc TEXT NOT NULL,
+            Evidence TEXT NOT NULL CHECK(json_valid(Evidence)),
+            Number TEXT NULL,
+            IssuedUtc TEXT NULL,
+            CHECK((Number IS NULL)=(IssuedUtc IS NULL)),
+            CHECK(Number IS NULL OR length(trim(Number))>0)
+        );
+        CREATE UNIQUE INDEX IX_OperationalCorrections_Number ON OperationalCorrections(Number) WHERE Number IS NOT NULL;
+        DROP VIEW OperationalQueue;
+        CREATE VIEW OperationalQueue AS
+            SELECT f.*,CASE
+                WHEN EXISTS(SELECT 1 FROM OperationalCorrections k WHERE k.CaseId=f.CaseId AND k.Number IS NOT NULL) THEN 'CorrectionIssued'
+                WHEN EXISTS(SELECT 1 FROM OperationalDisputes d WHERE d.CaseId=f.CaseId AND d.Status='Sent') THEN 'DisputeSent'
+                WHEN EXISTS(SELECT 1 FROM OperationalDisputes d WHERE d.CaseId=f.CaseId AND d.Status='Pending') THEN 'DisputePending'
+                WHEN EXISTS(SELECT 1 FROM OperationalCorrections k WHERE k.CaseId=f.CaseId AND k.Number IS NULL AND k.SnapshotId=f.SnapshotId AND k.LastReceipt=f.LastReceipt AND k.ExcelImportId=(SELECT coalesce(max(Id),0) FROM BlgReturnImports) AND f.CandidateReceipts=0 AND f.ExcelCount=0) THEN 'CorrectionReady'
+                WHEN RegisterId IS NULL THEN CASE WHEN PendingReceipt>0 THEN 'ConfirmVendor' ELSE 'WaitingVendor' END
+                WHEN SnapshotId IS NULL OR Market NOT IN ('DE','FR','BE','SE','NL','PL','UK','ES','IT') OR substr(Vret,1,4)<>'VRET' OR length(Vret)<=4 OR instr(Vret,',')>0 OR CandidateReceipts>0 OR EXISTS(SELECT 1 FROM OperationalLatestProfiles p WHERE p.CaseId<>f.CaseId AND p.Vret=f.Vret AND p.VendorCode=f.VendorCode) THEN 'Review'
+                WHEN ReceiptCount>0 THEN CASE WHEN Stage='Verified' THEN 'Verified' ELSE 'Review' END
+                WHEN ExcelCount>0 THEN 'Review'
+                WHEN TransferredUtc IS NOT NULL THEN 'WaitingReceipt'
+                ELSE 'NewVendor' END AS EffectiveStage
+            FROM OperationalCaseFacts f;
+
+        PRAGMA user_version=13;
+        """;
+    public const string UpgradeVersion13To14 = """
+        CREATE TABLE OperationalExcelReconciliations (
+            CaseId INTEGER PRIMARY KEY REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            SnapshotId INTEGER NOT NULL REFERENCES RegisterSnapshots(Id) ON DELETE RESTRICT,
+            LastReceipt INTEGER NOT NULL,
+            ExcelImportId INTEGER NOT NULL REFERENCES BlgReturnImports(Id) ON DELETE RESTRICT,
+            ExcelCount INTEGER NOT NULL CHECK(ExcelCount>0),
+            ConfirmedUtc TEXT NOT NULL,
+            Evidence TEXT NOT NULL CHECK(json_valid(Evidence))
+        );
+        CREATE VIEW OperationalWorkflowFresh AS
+            SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM RegisterSyncRuns) OR
+                EXISTS(SELECT 1 FROM RegisterSyncRuns WHERE Id=(SELECT max(Id) FROM RegisterSyncRuns) AND PendingImports>0) OR
+                EXISTS(SELECT 1 FROM NormalizationRuns WHERE julianday(CompletedUtc)>julianday((SELECT SourceCheckedAt FROM RegisterSyncRuns ORDER BY Id DESC LIMIT 1))) OR
+                EXISTS(SELECT 1 FROM ImportRuns WHERE Status='Imported' AND julianday(CompletedUtc)>julianday((SELECT SourceCheckedAt FROM RegisterSyncRuns ORDER BY Id DESC LIMIT 1))) THEN 0 ELSE 1 END AS IsFresh;
+        DROP VIEW OperationalQueue;
+        DROP VIEW OperationalCaseFacts;
+        CREATE VIEW OperationalCaseFacts AS
+            WITH active_excel AS MATERIALIZED (SELECT * FROM OperationalBlgVendor WHERE ImportId=(SELECT max(Id) FROM BlgReturnImports)),
+            tracks AS MATERIALIZED (SELECT * FROM OperationalProfileTracks),
+            pending AS MATERIALIZED (SELECT * FROM OperationalPendingVendorLinks),
+            receipt_stats AS (SELECT l.CaseId,count(DISTINCT w.Id) AS ReceiptCount,coalesce(sum(p.Received),0) AS Received,coalesce(max(w.Id),0) AS LastReceipt
+                FROM OperationalReceiptLinks l JOIN WarehouseReceipts w ON w.Id=l.ReceiptId LEFT JOIN WarehouseReceiptLines p ON p.ReceiptId=w.Id GROUP BY l.CaseId),
+            excel_matches AS (SELECT p.CaseId,e.Id FROM OperationalLatestProfiles p JOIN active_excel e ON e.Vret=p.Vret AND trim(p.Vret)<>'' 
+                UNION SELECT t.CaseId,e.Id FROM tracks t JOIN active_excel e ON upper(trim(e.Tracking))=t.Tracking
+                UNION SELECT l.CaseId,e.Id FROM OperationalBlgLinks l JOIN active_excel e ON e.Id=l.BlgRowId),
+            receipt_candidates AS (SELECT t.CaseId,l.ReceiptId FROM tracks t JOIN WarehouseReceipts w ON upper(trim(w.Tracking))=t.Tracking JOIN OperationalReceiptLinks l ON l.ReceiptId=w.Id WHERE l.CaseId<>t.CaseId
+                UNION SELECT p.CaseId,w.Id FROM OperationalLatestProfiles p JOIN WarehouseReceipts w ON trim(p.Vret)<>'' AND upper(trim(w.Vret))=p.Vret JOIN OperationalReceiptLinks l ON l.ReceiptId=w.Id WHERE l.CaseId<>p.CaseId)
+            SELECT o.Id AS CaseId,o.RegisterId,o.Stage,o.Revision,o.CreatedUtc,coalesce(p.Vret,w.Vret,'') AS Vret,coalesce(p.ReturnId,'') AS ReturnId,coalesce(p.VendorCode,'') AS VendorCode,coalesce(p.Market,'') AS Market,p.Declared,p.Items,coalesce(p.QuantityStatus,'') AS QuantityStatus,coalesce(p.SourceStatus,'') AS SourceStatus,p.SnapshotId,
+                coalesce(p.SearchText,'') AS SearchText,coalesce(p.SourceChangedUtc,w.SavedUtc,o.CreatedUtc) AS EntryDate,
+                coalesce(rs.ReceiptCount,0) AS ReceiptCount,CASE WHEN rs.ReceiptCount>0 THEN rs.Received END AS Received,coalesce(rs.LastReceipt,0) AS LastReceipt,
+                (SELECT count(*) FROM excel_matches e WHERE e.CaseId=o.Id) AS ExcelCount,
+                (SELECT count(*) FROM receipt_candidates e WHERE e.CaseId=o.Id) AS CandidateReceipts,
+                (SELECT count(*) FROM pending q WHERE q.Source='ARC' AND q.SourceId=o.OriginReceiptId) AS PendingReceipt,
+                tr.AddedUtc AS TransferredUtc,
+                coalesce((SELECT group_concat(Tracking,' / ') FROM (SELECT Tracking FROM tracks WHERE CaseId=o.Id UNION SELECT upper(trim(w2.Tracking)) FROM OperationalReceiptLinks l JOIN WarehouseReceipts w2 ON w2.Id=l.ReceiptId WHERE l.CaseId=o.Id)), '') AS Tracking,
+                coalesce((SELECT group_concat(Product,' / ') FROM (SELECT DISTINCT json_extract(i.value,'$.Fields.Product') AS Product FROM json_each(p.ProfileJson,'$.Items') f,json_each(f.value,'$.Rows') i UNION SELECT DISTINCT x.Product FROM OperationalReceiptLinks l JOIN WarehouseReceiptLines x ON x.ReceiptId=l.ReceiptId WHERE l.CaseId=o.Id)), '') AS Products
+            FROM OperationalCases o LEFT JOIN OperationalLatestProfiles p ON p.CaseId=o.Id LEFT JOIN WarehouseReceipts w ON w.Id=o.OriginReceiptId LEFT JOIN receipt_stats rs ON rs.CaseId=o.Id LEFT JOIN OperationalVendorTransfers tr ON tr.CaseId=o.Id
+            WHERE o.SupersededByCaseId IS NULL;
+        CREATE VIEW OperationalQueue AS
+            WITH pending AS MATERIALIZED (SELECT * FROM OperationalPendingVendorLinks),
+            facts AS MATERIALIZED (SELECT * FROM OperationalCaseFacts),
+            context AS (SELECT coalesce(max(Id),0) AS ExcelId,(SELECT IsFresh FROM OperationalWorkflowFresh) AS Fresh FROM BlgReturnImports)
+            SELECT f.*,CASE
+                WHEN k.Number IS NOT NULL THEN CASE WHEN k.SnapshotId<>f.SnapshotId OR k.LastReceipt<>f.LastReceipt THEN 'PostCorrectionReview' ELSE 'CorrectionIssued' END
+                WHEN EXISTS(SELECT 1 FROM OperationalDisputes d WHERE d.CaseId=f.CaseId AND d.Status='Sent') THEN 'DisputeSent'
+                WHEN EXISTS(SELECT 1 FROM OperationalDisputes d WHERE d.CaseId=f.CaseId AND d.Status='Pending') THEN 'DisputePending'
+                WHEN k.CaseId IS NOT NULL AND k.Number IS NULL AND k.SnapshotId=f.SnapshotId AND k.LastReceipt=f.LastReceipt AND k.ExcelImportId=x.ExcelId AND f.CandidateReceipts=0 AND (f.ExcelCount=0 OR EXISTS(SELECT 1 FROM OperationalExcelReconciliations e WHERE e.CaseId=f.CaseId AND e.SnapshotId=f.SnapshotId AND e.LastReceipt=f.LastReceipt AND e.ExcelImportId=x.ExcelId AND e.ExcelCount=f.ExcelCount)) AND x.Fresh=1 THEN 'CorrectionReady'
+                WHEN f.RegisterId IS NULL THEN CASE WHEN EXISTS(SELECT 1 FROM pending p JOIN OperationalReceiptLinks l ON p.Source='ARC' AND p.SourceId=l.ReceiptId WHERE l.CaseId=f.CaseId AND p.CandidateCaseId IS NOT NULL) THEN 'ConfirmVendor' WHEN f.PendingReceipt>0 THEN 'Review' ELSE 'WaitingVendor' END
+                WHEN f.SnapshotId IS NULL OR f.Market NOT IN ('DE','FR','BE','SE','NL','PL','UK','ES','IT') OR substr(f.Vret,1,4)<>'VRET' OR length(f.Vret)<=4 OR instr(f.Vret,',')>0 OR EXISTS(SELECT 1 FROM OperationalLatestProfiles p WHERE p.CaseId<>f.CaseId AND p.Vret=f.Vret AND p.VendorCode=f.VendorCode) THEN 'Review'
+                WHEN f.ReceiptCount=0 AND f.TransferredUtc IS NULL AND EXISTS(SELECT 1 FROM pending p WHERE p.Source='ARC' AND p.CandidateCaseId=f.CaseId) THEN 'CandidateShadow'
+                WHEN EXISTS(SELECT 1 FROM pending p WHERE p.Source='Excel' AND p.CandidateCaseId=f.CaseId) THEN 'ConfirmVendor'
+                WHEN f.CandidateReceipts>0 THEN 'Review'
+                WHEN f.ReceiptCount>0 THEN CASE WHEN v.SnapshotId=f.SnapshotId AND v.LastReceipt=f.LastReceipt AND v.ExcelImportId=x.ExcelId AND (f.ExcelCount=0 OR EXISTS(SELECT 1 FROM OperationalExcelReconciliations e WHERE e.CaseId=f.CaseId AND e.SnapshotId=f.SnapshotId AND e.LastReceipt=f.LastReceipt AND e.ExcelImportId=x.ExcelId AND e.ExcelCount=f.ExcelCount)) AND x.Fresh=1 AND k.CaseId IS NULL THEN 'Verified' ELSE 'Review' END
+                WHEN f.ExcelCount>0 THEN 'Review'
+                WHEN f.TransferredUtc IS NOT NULL THEN 'WaitingReceipt'
+                ELSE 'NewVendor' END AS EffectiveStage
+            FROM facts f CROSS JOIN context x LEFT JOIN OperationalCorrections k ON k.CaseId=f.CaseId LEFT JOIN OperationalVerifications v ON v.CaseId=f.CaseId;
+
+        PRAGMA user_version=14;
         """;
 }

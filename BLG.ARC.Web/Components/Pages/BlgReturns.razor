@@ -38,6 +38,7 @@
     </section>
     <section class="arc-panel arc-section">
         <div class="arc-section-heading"><h2>Ewidencja zwrotów BLG</h2><button class="arc-button arc-button-outline" disabled="@Busy" @onclick="Reload">Odśwież ewidencję</button></div>
+        <div class="arc-dispute-banner"><strong>Do zgłoszenia DISPUTE: @Data.DisputeCount</strong><button class="arc-button arc-button-outline" @onclick="ToggleDispute">@(DisputeOnly?"Pokaż wszystkie":"Pokaż DISPUTE")</button><a class="arc-text-link" href="disputes">Kolejka zgłoszeń</a></div>
         <div class="blg-vendor-banner"><div><strong>Nowe dane Vendor do potwierdzenia: @Data.PendingVendorCount</strong><small>Liczymy jednoznacznych kandydatów (przyjęcia lub wiersze Excel), nie sztuki. Konflikty pozostają w filtrze „Tylko do weryfikacji”.</small></div><button class="arc-button arc-button-outline" disabled="@Busy" @onclick="TogglePending">@(PendingOnly?"Pokaż wszystkie":"Pokaż do potwierdzenia")</button></div>
         <div class="blg-filters">
             <div><label for="blg-search" class="arc-field-label">VRET / list / PO / produkt / konto / EAN</label><input id="blg-search" class="arc-input" maxlength="250" @bind="Search" disabled="@Busy" /></div>
@@ -59,19 +60,21 @@
         <section class="arc-panel arc-section"><h2>Historia importów (ostatnie 30)</h2><div class="table-responsive"><table class="arc-table"><thead><tr><th>Wersja</th><th>Plik</th><th>Import</th><th>Wiersze</th><th>Do weryfikacji</th><th>Status</th></tr></thead><tbody>@foreach(var item in Data.History){<tr><td>#@item.Id</td><td>@item.FileName</td><td>@Local(item.ImportedUtc)</td><td>@item.Rows</td><td>@item.Review</td><td>@(item.Id==Data.Active?.Id?"Aktywna":"Archiwalna")</td></tr>}</tbody></table></div></section>
     }
 }
+<TransferredVendorCases />
 @if(Detail is not null)
 {
     <ArcDetailDialog Title="Szczegóły zwrotu BLG" OnClose="() => { Detail = null; }">@if(Detail.PendingVendorCaseId.HasValue)
         {
             <VendorLinkConfirmation @key="(Detail.Source,Detail.Id)" Source="@Detail.Source" SourceId="@(Detail.ReceiptId??Detail.Id)" OnConfirmed="LinkConfirmed" />
         }
-        <BlgOperationalDetail Row="@Detail" ActiveImportId="@(Data?.Active?.Id)" /></ArcDetailDialog>
+        <BlgOperationalDetail Row="@Detail" ActiveImportId="@(Data?.Active?.Id)" />
+        @if(Detail.CaseId is long caseId){<WorkflowCaseStatus CaseId="@caseId"/><a class="arc-button arc-button-outline" href="@($"disputes?case={caseId}")">Sprawdź rozbieżność / DISPUTE</a> <a class="arc-button arc-button-outline" href="@($"softlab?case={caseId}")">Weryfikacja listu / SOFTLAB</a>}</ArcDetailDialog>
 }
 @code {
     private IReadOnlyList<string> Files=[];
     private static readonly string[] Years=Enumerable.Range(2021,Math.Max(1,DateTime.Now.Year-2021+1)).Reverse().Select(y=>y.ToString()).ToArray();
     private string Selected="",Search="",Year=DateTime.Now.Year.ToString(),AppliedSearch="",AppliedYear=DateTime.Now.Year.ToString();
-    private bool ReviewOnly,AppliedReview,Busy,PendingOnly;
+    private bool ReviewOnly,AppliedReview,Busy,PendingOnly,DisputeOnly;
     private int Offset;
     private string? Error,Message;
     private BlgOperationalPage? Data;
@@ -79,8 +82,9 @@
     private string Source="", AppliedSource="";
     protected override void OnInitialized()=>Reload();
     private void Reload(){Error=null;try{Files=Blg.ListLocalFiles();if(!Files.Contains(Selected,StringComparer.Ordinal))Selected=Files.Count==1?Files[0]:"";}catch(Exception ex){Files=[];Selected="";Error=$"Folder: {ex.Message}";}try{Load();}catch(Exception ex){Data=null;Error=$"Odczyt: {ex.Message}";}}
-    private void Load(){Detail=null;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset,PendingOnly);if(Offset>0&&Data.Rows.Count==0){Offset=0;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset,PendingOnly);}}
-    private void TogglePending(){PendingOnly=!PendingOnly;if(PendingOnly){Search=AppliedSearch="";Year=AppliedYear="";Source=AppliedSource="";ReviewOnly=AppliedReview=false;}Offset=0;Reload();}
+    private void Load(){Detail=null;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset,PendingOnly,DisputeOnly);if(Offset>0&&Data.Rows.Count==0){Offset=0;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset,PendingOnly,DisputeOnly);}}
+    private void TogglePending(){PendingOnly=!PendingOnly;DisputeOnly=false;if(PendingOnly){Search=AppliedSearch="";Year=AppliedYear="";Source=AppliedSource="";ReviewOnly=AppliedReview=false;}Offset=0;Reload();}
+    private void ToggleDispute(){DisputeOnly=!DisputeOnly;PendingOnly=false;if(DisputeOnly){Search=AppliedSearch="";Year=AppliedYear="";Source=AppliedSource="";ReviewOnly=AppliedReview=false;}Offset=0;Reload();}
     private void LinkConfirmed(){Detail=null;Message="Zatwierdzono powiązanie Vendor. Fizyczne ilości i dane źródłowe pozostały bez zmian.";Reload();}
     private void Apply(){AppliedSearch=Search;AppliedYear=Year;AppliedReview=ReviewOnly;AppliedSource=Source;Offset=0;Reload();}
     private void Previous(){Offset=Math.Max(0,Offset-50);Reload();}

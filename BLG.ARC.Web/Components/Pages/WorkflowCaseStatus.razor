@@ -1,0 +1,5 @@
+@using BLG.ARC.Web.Services
+@inject OperationalWorkflowService Workflow
+@if(Error is not null){<p class="arc-feedback arc-feedback-error">@Error</p>}
+@if(Row is not null){<section class="arc-panel arc-section"><h3>Stan operacyjny sprawy #@CaseId</h3><span class="arc-pill @OperationalWorkflowService.Tone(Row.Stage)">@OperationalWorkflowService.Label(Row.Stage)</span>@foreach(var d in Disputes){<p>DISPUTE · @d.Market · @(d.Number??"Oczekuje na zgłoszenie") · @d.Status</p>}@if(Correction is not null){<p>SOFTLAB: @(Correction.Number??"Oczekuje na wystawienie") · @Correction.IssuedUtc</p>}</section>}
+@code{[Parameter]public long CaseId{get;set;}private WorkflowRow? Row;private IReadOnlyList<WorkflowDispute> Disputes=[];private WorkflowCorrection? Correction;private string? Error;protected override void OnParametersSet(){Error=null;try{Row=Workflow.Read().Rows.SingleOrDefault(r=>r.CaseId==CaseId);Disputes=Workflow.Disputes().Where(d=>d.CaseId==CaseId).ToArray();Correction=Workflow.Corrections().SingleOrDefault(k=>k.CaseId==CaseId);}catch(Exception ex){Error=ex.Message;}}}

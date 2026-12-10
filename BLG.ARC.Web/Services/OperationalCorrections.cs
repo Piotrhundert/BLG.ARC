@@ -1,0 +1,10 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+namespace BLG.ARC.Web.Services;
+public sealed record WorkflowCorrection(long CaseId,long SnapshotId,string Market,string Vendor,string Fingerprint,string PreparedUtc,string? Number,string? IssuedUtc,string Evidence);
+public sealed partial class OperationalWorkflowService
+{
+    private static IReadOnlyList<WorkflowCorrection> Corrections(SqliteConnection c,SqliteTransaction tx){using var cmd=Cmd(c,tx,"SELECT CaseId,SnapshotId,Market,VendorCode,Fingerprint,PreparedUtc,Number,IssuedUtc,Evidence FROM OperationalCorrections ORDER BY PreparedUtc DESC;");using var r=cmd.ExecuteReader();var list=new List<WorkflowCorrection>();while(r.Read())list.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),r.IsDBNull(6)?null:r.GetString(6),r.IsDBNull(7)?null:r.GetString(7),r.GetString(8)));return list;}
+    public IReadOnlyList<WorkflowCorrection> Corrections(){using var c=Open(true);using var tx=c.BeginTransaction(deferred:true);var list=Corrections(c,tx);tx.Commit();return list;}
+    public void IssueCorrection(long id,string shownFingerprint,string? number){var n=Required(number,250);using var c=Open();using var tx=c.BeginTransaction();var k=Corrections(c,tx).SingleOrDefault(x=>x.CaseId==id&&x.Number is null)??throw new InvalidOperationException("Nie ma oczekującej korekty.");var a=Assess(c,tx,id);if(!a.CanVerify||a.Row.Stage!="CorrectionReady"||a.Fingerprint!=k.Fingerprint||shownFingerprint!=k.Fingerprint)throw new InvalidOperationException("Dane sprawy zmieniły się lub wymagają synchronizacji. Ponownie zweryfikuj przed zapisaniem numeru.");using(var cmd=Cmd(c,tx,"UPDATE OperationalCorrections SET Number=$n,IssuedUtc=$now WHERE CaseId=$id AND Number IS NULL;",("$n",n),("$now",Now()),("$id",id)))if(cmd.ExecuteNonQuery()!=1)throw new InvalidOperationException("Korekta jest już zapisana.");SetStage(c,tx,id,"CorrectionIssued");Event(c,tx,id,"CorrectionIssued",JsonSerializer.Serialize(new{Number=n,a.Fingerprint,a.Row.Market,a.Row.Vendor}));tx.Commit();}
+}

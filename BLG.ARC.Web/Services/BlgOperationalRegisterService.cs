@@ -10,7 +10,7 @@ public sealed record BlgOperationalRow(string Source,long Id,long? CaseId,long? 
     long? CandidateCaseId,long CandidateCount,string Ean,string MaterialCode,string Note,string Condition,
     string RawJson,string WarningsJson,bool PendingVendor,long? PendingVendorCaseId,bool VendorConfirmed);
 public sealed record BlgOperationalPage(BlgImport? Active,IReadOnlyList<BlgImport> History,long ExcelRows,long ReceiptLines,
-    long Filtered,IReadOnlyList<BlgOperationalRow> Rows,long PendingVendorCount);
+    long Filtered,IReadOnlyList<BlgOperationalRow> Rows,long PendingVendorCount,long DisputeCount);
 
 public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
 {
@@ -25,14 +25,14 @@ public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
         ), excel_cases AS (
             SELECT DISTINCT coalesce(ConfirmedCaseId,CandidateCaseId) AS CaseId FROM OperationalActiveBlgCandidates
             WHERE coalesce(ConfirmedCaseId,CandidateCaseId) IS NOT NULL
-        ), entries AS (
+        ), queue AS MATERIALIZED (SELECT CaseId,EffectiveStage FROM OperationalQueue), entries AS (
             SELECT 'Excel' AS Source,b.Id AS Id,l.ConfirmedCaseId AS CaseId,NULL AS ReceiptId,b.RowNumber AS ExcelRow,
                 b.ReturnDate AS EntryDate,b.Tracking,coalesce(nullif(json_extract(vc.Evidence,'$.Vret'),''),b.Vret) AS Vret,
                 CASE WHEN vc.Id IS NULL THEN b.VendorRaw ELSE json_extract(vc.Evidence,'$.Vendor')||' ('||json_extract(vc.Evidence,'$.Market')||')' END AS Vendor,
                 coalesce(json_extract(vc.Evidence,'$.Market'),b.Market) AS Market,
                 coalesce(nullif(b.PurchaseOrder,''),json_extract(vc.Evidence,'$.LineMatches[0].PO'),'') AS PO,b.Product,
                 b.Quantity AS ExcelQuantity,NULL AS DeclaredForLine,NULL AS Received,
-                CASE WHEN pv.CandidateCaseId IS NOT NULL THEN 'Nowe dane do potwierdzenia' WHEN pv.SourceId IS NOT NULL THEN 'Do weryfikacji – niejednoznaczne dane Vendor' WHEN vc.Id IS NOT NULL THEN 'Powiązano z Vendor – do weryfikacji' ELSE b.WorkStatus END AS Status,
+                CASE WHEN pv.CandidateCaseId IS NOT NULL THEN 'Nowe dane do potwierdzenia' WHEN pv.SourceId IS NOT NULL THEN 'Do weryfikacji – niejednoznaczne dane Vendor' WHEN vc.Id IS NOT NULL THEN 'Powiązano z Vendor – do weryfikacji' ELSE coalesce(CASE q.EffectiveStage WHEN 'DisputePending' THEN 'Do zgłoszenia DISPUTE' WHEN 'DisputeSent' THEN 'DISPUTE zgłoszono' WHEN 'CorrectionReady' THEN 'Gotowe do korekty' WHEN 'CorrectionIssued' THEN 'Korekta wystawiona' WHEN 'PostCorrectionReview' THEN 'Korekta wystawiona – nowe dane do wyjaśnienia' WHEN 'Verified' THEN 'Powiązano z Vendor' WHEN 'Review' THEN 'Do weryfikacji' END,b.WorkStatus) END AS Status,
                 b.NeedsReview AS Review,
                 (rt.Tracking IS NOT NULL OR EXISTS(SELECT 1 FROM OperationalReceiptLinks rl WHERE rl.CaseId=coalesce(l.ConfirmedCaseId,l.CandidateCaseId))) AS PossibleOverlap,
                 l.CandidateCaseId,l.CandidateCount,'' AS Ean,'' AS MaterialCode,'' AS Note,'' AS Condition,
@@ -42,13 +42,14 @@ public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
             LEFT JOIN receipt_tracking rt ON rt.Tracking=upper(trim(b.Tracking))
             LEFT JOIN OperationalPendingVendorLinks pv ON pv.Source='Excel' AND pv.SourceId=b.Id
             LEFT JOIN OperationalVendorConfirmations vc ON vc.BlgRowId=b.Id
+            LEFT JOIN queue q ON q.CaseId=l.ConfirmedCaseId
             UNION ALL
             SELECT 'ARC',p.Id,o.Id,w.Id,NULL,date(w.SavedUtc,'localtime'),w.Tracking,
                 coalesce(nullif(json_extract(vc.Evidence,'$.Vret'),''),nullif(w.Vret,''),v.Vret,''),
                 CASE WHEN vc.Id IS NOT NULL THEN json_extract(vc.Evidence,'$.Vendor')||' ('||json_extract(vc.Evidence,'$.Market')||')' WHEN v.VendorCode IS NULL THEN '' ELSE v.VendorCode || CASE WHEN v.Market<>'' THEN ' ('||v.Market||')' ELSE '' END END,
                 coalesce(json_extract(vc.Evidence,'$.Market'),v.Market,''),coalesce(nullif(p.PurchaseOrder,''),(SELECT json_extract(m.value,'$.PO') FROM json_each(vc.Evidence,'$.LineMatches') m WHERE json_extract(m.value,'$.Id')=p.Id LIMIT 1),''),p.Product,NULL,coalesce(CAST(p.Expected AS TEXT),(SELECT CAST(json_extract(m.value,'$.DeclaredQuantity') AS TEXT) FROM json_each(vc.Evidence,'$.LineMatches') m WHERE json_extract(m.value,'$.Id')=p.Id LIMIT 1)),CAST(p.Received AS TEXT),
                 CASE WHEN pv.CandidateCaseId IS NOT NULL THEN 'Nowe dane do potwierdzenia' WHEN pv.SourceId IS NOT NULL THEN 'Do weryfikacji – niejednoznaczne dane Vendor'
-                     WHEN o.RegisterId IS NULL THEN 'Oczekuje na Vendor' WHEN vc.Id IS NOT NULL THEN CASE WHEN o.Stage='Verified' THEN 'Powiązano z Vendor' ELSE 'Powiązano z Vendor – do weryfikacji' END ELSE w.SourceStatus END,
+                     WHEN o.RegisterId IS NULL THEN 'Oczekuje na Vendor' ELSE coalesce(CASE q.EffectiveStage WHEN 'DisputePending' THEN 'Do zgłoszenia DISPUTE' WHEN 'DisputeSent' THEN 'DISPUTE zgłoszono' WHEN 'CorrectionReady' THEN 'Gotowe do korekty' WHEN 'CorrectionIssued' THEN 'Korekta wystawiona' WHEN 'PostCorrectionReview' THEN 'Korekta wystawiona – nowe dane do wyjaśnienia' WHEN 'Verified' THEN 'Powiązano z Vendor' WHEN 'Review' THEN 'Do weryfikacji' END,w.SourceStatus) END,
                 CASE WHEN vc.Id IS NOT NULL THEN CASE WHEN o.Stage='Verified' THEN 0 ELSE 1 END WHEN o.RegisterId IS NULL OR p.Expected IS NULL OR p.Expected<>p.Received OR p.Condition NOT IN ('Kompletny','Nie oceniono') THEN 1 ELSE 0 END,
                 (et.Tracking IS NOT NULL OR ec.CaseId IS NOT NULL),
                 NULL,0,p.Ean,p.MaterialCode,w.Note,p.Condition,'[]','[]',
@@ -61,16 +62,18 @@ public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
             LEFT JOIN excel_cases ec ON ec.CaseId=o.Id
             LEFT JOIN OperationalPendingVendorLinks pv ON pv.Source='ARC' AND pv.SourceId=w.Id
             LEFT JOIN OperationalVendorConfirmations vc ON vc.ReceiptId=w.Id
+            LEFT JOIN queue q ON q.CaseId=o.Id
         )
         """;
     internal const string FilterSql="""
         WHERE ($source='' OR Source=$source)
           AND ($year='' OR ($year='unknown' AND EntryDate IS NULL) OR substr(EntryDate,1,4)=$year)
           AND ($pending=0 OR PendingVendorCaseId IS NOT NULL)
+          AND ($dispute=0 OR Status IN ('Do zgłoszenia DISPUTE','DISPUTE zgłoszono'))
           AND ($review=0 OR PendingVendor=1 OR Review=1 OR PossibleOverlap=1 OR (CandidateCount>0 AND CaseId IS NULL))
           AND ($q='' OR instr(SearchText,$q)>0)
         """;
-    public BlgOperationalPage Read(string? search,string year,bool reviewOnly,string source,int offset,bool pendingOnly=false)
+    public BlgOperationalPage Read(string? search,string year,bool reviewOnly,string source,int offset,bool pendingOnly=false,bool disputeOnly=false)
     {
         if(offset<0 || source is not ("" or "Excel" or "ARC"))throw new ArgumentOutOfRangeException();
         var state=database.Read();if(!state.IsReady)throw new InvalidOperationException("Baza niedostępna: "+state.Error);
@@ -82,7 +85,7 @@ public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
         using(var r=cmd.ExecuteReader())while(r.Read())history.Add(new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetInt32(4),r.GetInt32(5)));
         var active=history.FirstOrDefault();
         long receipts;using(var cmd=Command("SELECT count(*) FROM WarehouseReceiptLines;"))receipts=Convert.ToInt64(cmd.ExecuteScalar());
-        void Bind(SqliteCommand cmd){cmd.Parameters.AddWithValue("$pending",pendingOnly?1:0);cmd.Parameters.AddWithValue("$source",source);cmd.Parameters.AddWithValue("$year",year);cmd.Parameters.AddWithValue("$review",reviewOnly?1:0);cmd.Parameters.AddWithValue("$q",(search??"").Trim().ToUpperInvariant());}
+        void Bind(SqliteCommand cmd){cmd.Parameters.AddWithValue("$pending",pendingOnly?1:0);cmd.Parameters.AddWithValue("$dispute",disputeOnly?1:0);cmd.Parameters.AddWithValue("$source",source);cmd.Parameters.AddWithValue("$year",year);cmd.Parameters.AddWithValue("$review",reviewOnly?1:0);cmd.Parameters.AddWithValue("$q",(search??"").Trim().ToUpperInvariant());}
         long count;using(var cmd=Command(ProjectionSql+" SELECT count(*) FROM entries "+FilterSql)){Bind(cmd);count=Convert.ToInt64(cmd.ExecuteScalar());}
         var rows=new List<BlgOperationalRow>();
         using(var cmd=Command(ProjectionSql+" SELECT * FROM entries "+FilterSql+" ORDER BY EntryDate DESC, Source, Id DESC LIMIT $size OFFSET $offset;"))
@@ -96,7 +99,8 @@ public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
             }
         }
         long pending;using(var cmd=Command("SELECT count(*) FROM OperationalPendingVendorLinks WHERE CandidateCaseId IS NOT NULL;"))pending=Convert.ToInt64(cmd.ExecuteScalar());
-        tx.Commit();return new(active,history,active?.Rows??0,receipts,count,rows,pending);
+        long disputes;using(var cmd=Command("SELECT count(*) FROM OperationalDisputes WHERE Status='Pending';"))disputes=Convert.ToInt64(cmd.ExecuteScalar());
+        tx.Commit();return new(active,history,active?.Rows??0,receipts,count,rows,pending,disputes);
     }
     public static IReadOnlyDictionary<string,string> Fields(BlgOperationalRow row)
     {

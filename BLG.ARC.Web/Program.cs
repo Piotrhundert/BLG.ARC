@@ -24,6 +24,7 @@ builder.Services.AddSingleton<WarehouseReceiptService>();
 builder.Services.AddSingleton<OperationalCaseService>();
 builder.Services.AddSingleton<BlgOperationalRegisterService>();
 builder.Services.AddSingleton<OperationalVendorLinkService>();
+builder.Services.AddSingleton<OperationalWorkflowService>();
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();

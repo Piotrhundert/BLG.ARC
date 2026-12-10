@@ -172,6 +172,76 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
                     }
                     migration.Commit();
                 }
+                if (version == 9)
+                {
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 9)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion9To10;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
+                if (version == 10)
+                {
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 10)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion10To11;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
+                if (version == 11)
+                {
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 11)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion11To12;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
+                if (version == 12)
+                {
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 12)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion12To13;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
+                if (version == 13)
+                {
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 13)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion13To14;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
                 if (version != ArcSchema.Version)
                     throw new InvalidOperationException($"Nieobsługiwana wersja schematu: {version}. Oczekiwano {ArcSchema.Version}. Nie zmieniono danych.");
 

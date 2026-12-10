@@ -1,0 +1,14 @@
+@using BLG.ARC.Web.Services
+@inject OperationalWorkflowService Workflow
+@inject MaterialCatalogService Catalog
+@if(Error is not null){<div class="arc-feedback arc-feedback-error">@Error</div>}
+@if(Profile is not null){
+    <div class="arc-panel"><h3>@Profile.Vret</h3><p>@Profile.ReturnId · @Profile.VendorCode / @Profile.Market</p><p>Summary: @(Profile.Quantity?.Declared?.ToString()??"—") · Items: @(Profile.Quantity?.Items?.ToString()??"—") · @(Profile.Quantity?.Status)</p><p>Tracking: @string.Join(" / ",Profile.Tracking.Select(t=>t.TrackingId).Distinct())</p></div>
+    @if(Lines.Count==0){<p class="arc-notice">Brak jednoznacznego wariantu Items. Dane źródłowe dostępne w ewidencji Vendor; nie sumujemy plików.</p>}
+    else{<div class="table-responsive"><table class="arc-table"><thead><tr><th>Produkt / wariant</th><th>EAN</th><th>PO</th><th>List</th><th>Ilość</th></tr></thead><tbody>@foreach(var l in Lines){<tr><td><CatalogProductName Ean="@(l.Get("EAN"))" AmazonName="@(l.Get("Product"))" Matches="@Matches" /></td><td>@l.Get("EAN")</td><td>@l.Get("PurchaseOrder")</td><td>@l.Get("TrackingNumber")</td><td>@l.Get("Quantity")</td></tr>}</tbody></table></div>}
+}
+@code{
+    [Parameter] public long CaseId{get;set;}
+    private VendorProfile? Profile;private IReadOnlyList<VendorProfileRow> Lines=[];private MaterialMatchSet? Matches;private string? Error;
+    protected override void OnParametersSet(){Error=null;Profile=null;Lines=[];Matches=null;try{Profile=Workflow.ReadProfile(CaseId);Lines=OperationalWorkflowService.SelectedItems(Profile);Matches=Catalog.Match(Lines.Select(l=>l.Get("EAN")));}catch(Exception ex){Error=ex.Message;}}
+}

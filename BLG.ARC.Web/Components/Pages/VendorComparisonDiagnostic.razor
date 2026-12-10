@@ -1,0 +1,135 @@
+@page "/vendor-comparison"
+@using BLG.ARC.Web.Services
+@inject VendorComparisonService Comparison
+@inject MaterialCatalogService Catalog
+<PageTitle>Weryfikacja Vendor | BLG ARC</PageTitle>
+<div class="arc-page-heading">
+    <div><div class="arc-eyebrow">OPERACJE / KONTROLA ZWROTÓW</div><h1>Weryfikacja Vendor</h1><p>Deklaracje Amazon, aktywny Excel BLG i zapisane przyjęcia magazynowe ARC.</p></div>
+    <a class="arc-button arc-button-outline" href="blg-returns">Zwroty BLG (Excel)</a>
+</div>
+<p class="arc-help">Excel i przyjęcia ARC są oddzielnymi źródłami. Ich ilości nie są sumowane. Przyjęcie oznacza zapis fizycznego odbioru, a nie potwierdzenie rozliczenia.</p>
+@if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
+<section class="arc-panel arc-section">
+    <h2>Porównaj zwroty</h2>
+    <label class="arc-field-label" for="verification-days">Niepowiązane wpisy BLG (bez kandydatów)</label>
+    <select id="verification-days" class="arc-input" @bind="Days" disabled="@Busy"><option value="30">Ostatnie 30 dni</option><option value="90">Ostatnie 90 dni</option><option value="365">Ostatnie 365 dni</option><option value="0">Wszystkie lata</option></select>
+    <details><summary>Jak działa zakres?</summary><p class="arc-help">Dopasowania są wyszukiwane we wszystkich latach. Zakres dotyczy jedynie niepowiązanych wpisów BLG. Brak daty nie ukrywa wpisu. Sam tracking jest tylko kandydatem.</p></details>
+    <button class="arc-button" type="button" @onclick="Analyze" disabled="@Busy">@(Busy?"Trwa porównanie…":"Porównaj Vendor z BLG")</button>
+</section>
+@if(Data is not null)
+{
+    <section class="arc-panel arc-section">
+        <h2>Wynik porównania</h2>
+        <p>Excel: @Data.BlgFile @if(Data.BlgImportId>0){<span> · #@Data.BlgImportId · import: @Local(Data.BlgImportedUtc)</span>}</p>
+        <p class="arc-help">Analiza: @Data.CheckedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") · Profile Vendor: @Data.VendorProfiles · Wiersze Excel: @Data.BlgTotal</p>
+        <div class="arc-kpi-grid">
+            @foreach(var status in VendorComparisonService.Statuses)
+            {
+                <div class="arc-panel arc-kpi"><span>@status</span><strong style="color:@Color(status)">@Data.Entries.Count(x=>x.Status==status)</strong><button class="arc-button arc-button-outline" type="button" disabled="@Busy" @onclick="()=>ChooseStatus(status)">Pokaż</button></div>
+            }
+        </div>
+        <p class="arc-help">Wiersze Excel: przypisane @Data.MatchedBlgRows · kandydaci @Data.CandidateBlgRows · bez dopasowania w zakresie @Data.UnmatchedBlgRows · starsze ukryte @Data.HiddenOldBlgRows. Liczniki statusów dotyczą pozycji analizy (profili Vendor i grup niepowiązanych wpisów), nie sztuk ani unikalnych fizycznych zwrotów.</p>
+        @if(Data.PendingImports>0||Data.UnassignedVendorRows>0||Data.VendorProfiles==0)
+        {
+            <div class="arc-feedback" style="background:#fff4db;color:#77470b" role="status">Dane Vendor mogą być niekompletne. Importy bez aktualnej normalizacji: @Data.PendingImports; nieprzypisane wiersze Vendor: @Data.UnassignedVendorRows. Brak dopasowania nie dowodzi braku zwrotu w Amazonie.</div>
+        }
+        <p class="arc-help">Niepowiązane wpisy bez rozpoznanej daty: @Data.MissingDates. Kandydaci mogą być widoczni także w szczegółach profilu, lecz nie są liczeni do jego ilości BLG.</p>
+    </section>
+    <section class="arc-panel arc-section">
+        <h2>Lista porównania</h2>
+        <div class="arc-actions"><label for="verification-search">Szukaj VRET / Return ID / konto / PO / tracking / EAN / produkt</label><input id="verification-search" class="arc-input" @bind="Search" maxlength="250" disabled="@Busy"/><label for="verification-status">Status</label><select id="verification-status" class="arc-input" @bind="Filter" disabled="@Busy"><option>Wszystkie</option>@foreach(var s in VendorComparisonService.Statuses){<option>@s</option>}</select><label for="verification-market">Rynek</label><select id="verification-market" class="arc-input" @bind="Market" disabled="@Busy"><option>Wszystkie</option>@foreach(var m in Markets){<option>@m</option>}</select><button type="button" class="arc-button arc-button-outline" @onclick="Apply" disabled="@Busy">Filtruj</button></div>
+        <div class="arc-actions" style="margin:12px 0"><button type="button" class="arc-button arc-button-outline" @onclick="Previous" disabled="@(Busy||Offset==0)">← Poprzednia</button><span>@(Filtered.Count==0?0:Offset+1)–@Math.Min(Offset+50,Filtered.Count) z @Filtered.Count</span><button type="button" class="arc-button arc-button-outline" @onclick="Next" disabled="@(Busy||Offset+50>=Filtered.Count)">Następna →</button></div>
+        <div class="table-responsive"><table class="arc-table"><thead><tr><th>VRET / Return ID</th><th>Rynek</th><th>Vendor</th><th>Excel BLG</th><th>Odebrano w ARC</th><th>Różnica Excel</th><th>Status</th><th></th></tr></thead><tbody>
+            @foreach(var e in Filtered.Skip(Offset).Take(50))
+            {
+                <tr><td><strong>@Show(e.Vret)</strong><small style="display:block">@Show(e.ReturnId)</small></td><td>@Show(e.Market)</td><td>@Number(e.VendorQuantity)</td><td>@Number(e.BlgQuantity)</td><td><strong>@Number(e.ReceivedQuantity)</strong></td><td>@Number(e.Difference)</td><td><span class="arc-pill" style="background:@Background(e.Status);color:@Color(e.Status)">@e.Status</span></td><td><button class="arc-button arc-button-outline" type="button" @onclick="()=>Select(e)" disabled="@Busy">Szczegóły</button></td></tr>
+            }
+        </tbody></table></div>
+        @if(Filtered.Count==0){<p class="arc-empty">Brak wyników dla tych filtrów.</p>}
+    </section>
+    @if(Selected is not null)
+    {
+        <ArcDetailDialog Title="Szczegóły weryfikacji" OnClose="Close" Busy="@Busy">
+            <div class="arc-page-heading"><div><h2>Szczegóły · @Show(Selected.Vret)</h2><p>@Show(Selected.ReturnId) · @Show(Selected.VendorCode) · @Show(Selected.Market)</p></div></div>
+            <p><strong>@Selected.Status</strong> · @Selected.Note</p><p>Vendor (Summary): @Number(Selected.VendorQuantity) · Items: @Number(Selected.ItemsQuantity) · BLG: @Number(Selected.BlgQuantity) · Różnica BLG − Summary: @Number(Selected.Difference)</p>
+            <p><strong>Odebrano w ARC: @Number(Selected.ReceivedQuantity) szt.</strong> · Różnica ARC − Summary: @Number(Selected.ReceivedDifference)</p>
+            @if(Selected.Receipts.Count>0)
+            {
+                <h3>Przyjęcia magazynowe (@Selected.Receipts.Count)</h3>
+                @foreach(var receipt in Selected.Receipts)
+                {
+                    <p><strong>#@receipt.Id · @receipt.Tracking</strong> · @Local(receipt.SavedUtc) · @receipt.Quantity szt.<br />@receipt.SourceStatus</p>
+                    @if(!string.IsNullOrWhiteSpace(receipt.Note)){<p>@receipt.Note</p>}
+                    <div class="table-responsive"><table class="arc-table"><thead><tr><th>Produkt BLG</th><th>EAN</th><th>PO</th><th>Odebrano</th><th>Stan</th></tr></thead><tbody>
+                    @foreach(var line in receipt.Lines){<tr><td>@line.Product</td><td>@line.Ean</td><td>@line.PO</td><td>@line.Received</td><td>@line.Condition</td></tr>}
+                    </tbody></table></div>
+                }
+            }
+            <p class="arc-help">Kontrola Vendor: @Selected.QuantityStatus · Profil: @Selected.SourceStatus</p>
+            <p>Tracking: @Show(string.Join(", ",Selected.Tracking))</p><p>PO: @Show(string.Join(", ",Selected.PurchaseOrders))</p>
+            @if(Selected.Candidates.Count>0){<h3>Potencjalne profile Vendor</h3><div class="table-responsive"><table class="arc-table"><thead><tr><th>Return ID</th><th>VRET</th><th>Konto</th><th>Rynek</th></tr></thead><tbody>@foreach(var c in Selected.Candidates){<tr><td>@c.ReturnId</td><td>@c.Vret</td><td>@c.VendorCode</td><td>@c.Market</td></tr>}</tbody></table></div>}
+            @if(Selected.VendorItems.Count>0)
+            {
+                <h3>Pozycje Vendor – pojedynczy wariant Items (@Selected.VendorItems.Count)</h3>
+                <p class="arc-help">Podgląd do 100 wierszy. Powtórzenia wewnątrz tego pliku są zachowane; inne raporty nie zwiększają ilości.</p>
+                <div class="table-responsive"><table class="arc-table"><thead><tr><th>Import / ID wiersza</th><th>PO</th><th>EAN</th><th>Produkt BLG</th><th>Ilość</th></tr></thead><tbody>
+                    @foreach(var item in Selected.VendorItems.Take(100)){<tr><td>#@item.ImportId / @item.SourceRowId</td><td>@Show(item.PO)</td><td>@Show(item.Ean)</td><td><CatalogProductName Ean="@item.Ean" AmazonName="@item.Product" Matches="@ProductMatches" /></td><td>@Number(item.Quantity)</td></tr>}
+                </tbody></table></div>
+            }
+            <h3>Wiersze BLG (@Selected.Rows.Count)</h3><p class="arc-help">Dla profilu Vendor są to wyłącznie wiersze przypisane. Dla grupy bez profilu są to niepowiązane wiersze Excel. Podgląd do 100 wierszy na sekcję.</p>
+            @RowTable(Selected.Rows)
+            @if(Selected.CandidateRows.Count>0){<h3>Wiersze BLG – tylko kandydaci (@Selected.CandidateRows.Count)</h3><p class="arc-help">Nie zostały doliczone do ilości tego profilu.</p>@RowTable(Selected.CandidateRows)}
+        </ArcDetailDialog>
+    }
+}
+@code {
+    private MaterialMatchSet? ProductMatches;
+    private void LoadProductNames(IEnumerable<string> eans)
+    {
+        ProductMatches = null;
+        try { ProductMatches = Catalog.Match(eans); }
+        catch (Exception) { /* Display the original Amazon name if the catalog is unavailable. */ }
+    }
+
+    private static readonly string[] Markets=["DE","FR","BE","SE","NL","PL","UK","ES","IT","Nieustalony"];
+    private int Days=30,Offset; private bool Busy;private string? Error;
+    private string Search="",Filter="Wszystkie",Market="Wszystkie";
+    private VendorComparisonReport? Data;private ComparisonEntry? Selected;private IReadOnlyList<ComparisonEntry> Filtered=[];
+    protected override Task OnInitializedAsync()=>Analyze();
+    private async Task Analyze()
+    {
+        if(Busy)return;Busy=true;Error=null;Data=null;Selected=null;Filtered=[];Offset=0;
+        var days=Days;
+        try{Data=await Task.Run(()=>Comparison.Analyze(days));Apply();}
+        catch(Exception ex){Error=$"Nie można wykonać porównania: {ex.Message}";}
+        finally{Busy=false;}
+    }
+    private void Apply()
+    {
+        Offset=0;Selected=null;var q=Search.Trim();
+        Filtered=Data?.Entries.Where(e=>(Filter=="Wszystkie"||e.Status==Filter)&&(Market=="Wszystkie"||(Market=="Nieustalony"?!Markets.Take(9).Contains(e.Market):e.Market==Market))&&Matches(e,q)).ToArray()??[];
+    }
+    private static bool Matches(ComparisonEntry e,string q)
+    {
+        if(q.Length==0)return true;
+        return new[]{e.ReturnId,e.Vret,e.VendorCode,e.Market}.Concat(e.Tracking).Concat(e.PurchaseOrders)
+            .Concat(e.VendorItems.SelectMany(r=>new[]{r.Ean,r.Product,r.PO}))
+            .Concat(e.Receipts.SelectMany(r=>r.Lines).SelectMany(l=>new[]{l.Ean,l.Product,l.PO,l.MaterialCode}))
+            .Concat(e.Rows.Concat(e.CandidateRows).SelectMany(r=>new[]{r.Tracking,r.Vret,r.VendorRaw,r.PO,r.Product}))
+            .Any(s=>s.Contains(q,StringComparison.OrdinalIgnoreCase));
+    }
+    private void ChooseStatus(string s){Filter=s;Apply();}
+    private void Previous(){Offset=Math.Max(0,Offset-50);Selected=null;}
+    private void Next(){Offset+=50;Selected=null;}
+    private void Select(ComparisonEntry e){LoadProductNames(e.VendorItems.Take(100).Select(x=>x.Ean));Selected=e;}
+    private void Close(){Selected=null;ProductMatches=null;}
+    private static string Show(string? s)=>string.IsNullOrWhiteSpace(s)?"—":s;
+    private static string Number(decimal? d)=>d?.ToString("0",System.Globalization.CultureInfo.InvariantCulture)??"—";
+    private static string Local(string s)=>DateTimeOffset.TryParse(s,out var t)?t.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss"):s;
+    private static string Color(string s)=>s switch{VendorComparisonService.Received or VendorComparisonService.Equal=>"#176345",VendorComparisonService.New=>"#185ba7",VendorComparisonService.Missing=>"#a32a32",VendorComparisonService.Difference=>"#985909",_=>"#80530b"};
+    private static string Background(string s)=>s switch{VendorComparisonService.Received or VendorComparisonService.Equal=>"#e2f5e8",VendorComparisonService.New=>"#e7f1ff",VendorComparisonService.Missing=>"#fce9e9",_=>"#fff2d6"};
+    private RenderFragment RowTable(IReadOnlyList<ComparisonBlgRow> rows)=>@<div class="table-responsive"><table class="arc-table"><thead><tr><th>Wiersz</th><th>Data</th><th>Tracking / VRET</th><th>Konto</th><th>PO</th><th>Produkt</th><th>Ilość</th><th>Status / ostrzeżenia</th></tr></thead><tbody>
+        @foreach(var r in rows.Take(100))
+        {<tr><td>@r.RowNumber</td><td>@Show(r.Date)</td><td>@Show(r.Tracking)<small style="display:block">@Show(r.Vret)</small></td><td>@Show(r.VendorRaw)</td><td>@Show(r.PO)</td><td>@Show(r.Product)</td><td>@Number(r.Quantity)</td><td>@Show(r.WorkStatus) @if(r.Review){<details><summary>Ostrzeżenia importu</summary><span>@r.Warnings</span></details>}</td></tr>}
+    </tbody></table>@if(rows.Count==0){<p class="arc-empty">Brak wierszy.</p>}</div>;
+}

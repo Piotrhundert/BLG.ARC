@@ -81,7 +81,7 @@ public sealed class OperationalVendorLinkService(ArcDatabaseService database)
         var p=Build(c,tx,shown.Source,shown.SourceId);
         if(JsonSerializer.Serialize(p)!=JsonSerializer.Serialize(shown))throw new InvalidOperationException("Dane zmieniły się od otwarcia szczegółów. Otwórz ponownie.");
         if(p.Warning is not null)throw new InvalidOperationException(p.Warning);
-        using(var cmd=Cmd(c,tx,"SELECT Stage FROM OperationalCases WHERE Id=$case;",("$case",p.CaseId)))if((string?)cmd.ExecuteScalar() is "DisputePending" or "DisputeSent" or "CorrectionReady" or "CorrectionIssued")throw new InvalidOperationException("Sprawa jest już w późniejszym etapie obsługi. Wymaga ręcznej weryfikacji.");
+        using(var cmd=Cmd(c,tx,"SELECT EffectiveStage FROM OperationalQueue WHERE CaseId=$case;",("$case",p.CaseId)))if((string?)cmd.ExecuteScalar() is "DisputePending" or "DisputeSent" or "CorrectionReady" or "CorrectionIssued" or "PostCorrectionReview")throw new InvalidOperationException("Sprawa jest już w późniejszym etapie obsługi. Wymaga ręcznej weryfikacji.");
         var now=DateTimeOffset.UtcNow.ToString("O",CultureInfo.InvariantCulture);var evidence=JsonSerializer.Serialize(p);
         if(p.Source=="ARC"){
             long old;using(var cmd=Cmd(c,tx,"SELECT CaseId FROM OperationalReceiptLinks WHERE ReceiptId=$id;",("$id",p.SourceId)))old=Convert.ToInt64(cmd.ExecuteScalar());
