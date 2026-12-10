@@ -1,0 +1,48 @@
+@using BLG.ARC.Web.Services
+<div class="blg-detail">
+    <p class="blg-detail-meta">@(Row.Source=="Excel"?$"Wiersz źródłowy {Row.ExcelRow} · aktywna wersja #{ActiveImportId}":$"Przyjęcie ARC #{Row.ReceiptId} · pozycja #{Row.Id}")</p>
+    <section class="blg-detail-hero">
+        <div><div class="arc-eyebrow">PRODUKT</div><h3>@Value("Produkt")</h3><div class="blg-detail-sub"><span>List: <strong>@Value("Nr zwrotu/lp")</strong></span><span>VRET: <strong>@Value("Nr Vret")</strong></span></div></div>
+        <div class="blg-detail-quantity"><small>@(Row.Source=="ARC"?"Faktycznie odebrano":"Ilość z Excela")</small><strong>@(Value("Ilość szt")=="Brak danych"?"Brak danych":Value("Ilość szt")+" szt.")</strong></div>
+    </section>
+    @if(ParseError is not null){<div class="arc-feedback arc-feedback-error">@ParseError</div>}
+    <div class="arc-feedback @(Warnings.Count>0?"arc-feedback-warning":"arc-feedback-success")">
+        <strong>@(Warnings.Count>0?"Do weryfikacji":"Brak ostrzeżeń w tym wpisie")</strong>
+        @if(Warnings.Count>0){<ul>@foreach(var warning in Warnings){<li>@warning</li>}</ul>}
+    </div>
+    @if(Row.Source=="ARC")
+    {
+        <div class="blg-quantities"><div><small>Deklaracja zapisana dla pozycji</small><strong>@Show(Row.DeclaredForLine)</strong></div><div><small>Faktycznie odebrano ARC</small><strong>@Show(Row.Received)</strong></div><div><small>Stan produktu</small><strong>@Show(Row.Condition)</strong></div></div>
+        <div class="blg-detail-sub blg-identifiers"><span>EAN: <strong>@Show(Row.Ean)</strong></span><span>Indeks BLG: <strong>@Show(Row.MaterialCode)</strong></span><span>Sprawa: <strong>@(Row.CaseId?.ToString()??"—")</strong></span></div>
+    }
+    else if(Row.CaseId is long caseId){<p class="arc-help">Potwierdzone powiązanie ze sprawą #@caseId.</p>}
+    else if(Row.CandidateCaseId is long candidateId){<p class="arc-help">Kandydat: sprawa #@candidateId. Nie jest to potwierdzenie powiązania.</p>}
+    <div class="blg-detail-grid">
+        @foreach(var group in Groups)
+        {
+            <section class="blg-detail-group"><h3>@group.Title</h3><dl>
+                @foreach(var field in group.Fields)
+                {
+                    <div class="blg-detail-field"><dt>@(field=="Nr Vret"?"VRET":field=="waluta"?"Waluta":field)</dt><dd class="@(Value(field)=="Brak danych"?"empty":"")">@Value(field)</dd></div>
+                }
+            </dl></section>
+        }
+    </div>
+    <p class="arc-help">@(Row.Source=="Excel"?"Wartości źródłowe z aktywnej migawki Excel; nie przeliczamy formuł i nie modyfikujemy komórek.":"Dane zapisane w ARC. Brak danych finansowych lub identyfikatorów nie oznacza zera. Deklaracja nie zastępuje faktycznej ilości.")</p>
+</div>
+@code {
+    [Parameter,EditorRequired] public BlgOperationalRow Row {get;set;}=default!;
+    [Parameter] public long? ActiveImportId {get;set;}
+    private IReadOnlyDictionary<string,string> Fields=new Dictionary<string,string>();
+    private IReadOnlyList<string> Warnings=[];
+    private string? ParseError;
+    private static readonly (string Title,string[] Fields)[] Groups=[
+        ("Dane zwrotu i dostawy",["Data","Nr zwrotu/lp","Nr Vret","Vendor konto","PO"]),
+        ("Obsługa zwrotu",["Status","Powód zwrotu","Uwagi","Customer Case"]),
+        ("Faktury i DISPUTE",["Nr faktury","Invoice","Rodzaj - DISPUTE","Numer - DISPUTE","Status - DISPUTE"]),
+        ("Rozliczenie finansowe",["Cena jednostkowa","waluta","Wartość zwrotu $"])
+    ];
+    protected override void OnParametersSet(){ParseError=null;try{Fields=BlgOperationalRegisterService.Fields(Row);Warnings=BlgOperationalRegisterService.Warnings(Row);}catch(System.Text.Json.JsonException){Fields=new Dictionary<string,string>();Warnings=[];ParseError="Nie można odczytać zapisanych danych źródłowych.";}}
+    private string Value(string key)=>Fields.TryGetValue(key,out var v)&&!string.IsNullOrWhiteSpace(v)?v:"Brak danych";
+    private static string Show(string? v)=>string.IsNullOrWhiteSpace(v)?"—":v;
+}

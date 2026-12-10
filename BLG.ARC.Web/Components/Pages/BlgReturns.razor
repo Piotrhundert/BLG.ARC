@@ -1,12 +1,13 @@
 @page "/blg-returns"
 @using BLG.ARC.Web.Services
 @inject BlgReturnImportService Blg
-<PageTitle>Zwroty BLG (Excel) | BLG ARC</PageTitle>
+@inject BlgOperationalRegisterService Register
+<PageTitle>Zwroty BLG | BLG ARC</PageTitle>
 <div class="arc-page-heading">
-    <div><div class="arc-eyebrow">OPERACJE / DANE BLG</div><h1>Zwroty BLG (Excel)</h1><p>Import dotychczasowej ewidencji zwrotów, niezależnie od raportów Vendor.</p></div>
+    <div><div class="arc-eyebrow">OPERACJE / DANE BLG</div><h1>Zwroty BLG</h1><p>Ewidencja operacyjna: aktywna migawka Excel i fizyczne przyjęcia w ARC.</p></div>
     <a class="arc-button arc-button-outline" href="return-register">Ewidencja Vendor</a>
 </div>
-<div class="arc-notice"><strong>Osobna migawka pliku BLG</strong><span>Nie nadpisujemy danych Vendor ani statusów obsługi aplikacji. Każdy nowy plik zapisujemy jako oddzielną wersję. Zachowujemy wiersze z brakami i wszystkie 19 rozpoznanych pól. Nie sumujemy ani nie usuwamy powtórzeń biznesowych na tym etapie.</span></div>
+<div class="arc-notice"><strong>Źródła pozostają rozdzielone</strong><span>Każdy import Excela pozostaje osobną migawką. Przyjęcia ARC są niezależnymi zapisami magazynowymi. Wiersze mogą dotyczyć tej samej dostawy – nie sumujemy ilości między źródłami bez potwierdzenia.</span></div>
 @if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
 @if(Message is not null){<div class="arc-feedback arc-feedback-success" role="status">@Message</div>}
 <section class="arc-panel arc-section">
@@ -19,41 +20,49 @@
     <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button" disabled="@(Busy||string.IsNullOrEmpty(Selected))" @onclick="Import">@(Busy?"Trwa import…":"Importuj zwroty BLG")</button></div>
     <p class="arc-help">Import nie przelicza formuł Excela; odczytuje zapisane wyniki. Zamknij plik przed importem. Identyczna zawartość nie tworzy drugiej wersji.</p>
 </section>
-@if(Data?.Active is BlgImport active)
+@if(Data is not null)
 {
     <section class="arc-panel arc-section">
-        <h2>Aktywna wersja #@active.Id</h2><p>@active.FileName · @active.SheetName · @Local(active.ImportedUtc)</p>
+        @if(Data.Active is BlgImport active)
+        {
+            <h2>Aktywna wersja #@active.Id</h2><p>@active.FileName · @active.SheetName · @Local(active.ImportedUtc)</p>
+        }
+        else { <h2>Brak importu Excel BLG</h2><p>Zapisane przyjęcia ARC pozostają dostępne.</p> }
         <div class="arc-kpi-grid">
-            <div class="arc-panel arc-kpi"><span>Wiersze we wszystkich latach</span><strong>@active.Rows</strong></div>
-            <div class="arc-panel arc-kpi"><span>Wiersze bez ostrzeżeń</span><strong>@(active.Rows-active.Review)</strong></div>
-            <div class="arc-panel arc-kpi"><span>Do weryfikacji (nie usunięto)</span><strong>@active.Review</strong></div>
-            <div class="arc-panel arc-kpi"><span>Wyniki aktualnego filtra</span><strong>@Data.Filtered</strong></div>
+            <div class="arc-panel arc-kpi"><span>Wiersze Excel (wszystkie lata)</span><strong>@Data.ExcelRows</strong></div>
+            <div class="arc-panel arc-kpi"><span>Ostrzeżenia importu Excel</span><strong>@(Data.Active?.Review.ToString()??"—")</strong></div>
+            <div class="arc-panel arc-kpi"><span>Pozycje przyjęć ARC</span><strong>@Data.ReceiptLines</strong></div>
+            <div class="arc-panel arc-kpi"><span>Wiersze po filtrach</span><strong>@Data.Filtered</strong></div>
         </div>
+        <p class="arc-help">Liczniki wierszy źródłowych, nie unikalnych zwrotów ani sztuk.</p>
     </section>
     <section class="arc-panel arc-section">
-        <h2>Podgląd ewidencji BLG</h2>
-        <div class="arc-actions">
-            <label for="blg-search">VRET / nr zwrotu / PO / produkt / konto</label><input id="blg-search" class="arc-input" maxlength="250" @bind="Search" disabled="@Busy" />
-            <label for="blg-year">Rok</label><select id="blg-year" class="arc-input" @bind="Year" disabled="@Busy"><option value="">Wszystkie lata</option>@foreach(var y in Years){<option value="@y">@y</option>}<option value="unknown">Brak daty</option></select>
-            <label><input type="checkbox" @bind="ReviewOnly" disabled="@Busy" /> Tylko do weryfikacji</label>
-            <button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Apply">Szukaj</button>
+        <div class="arc-section-heading"><h2>Ewidencja zwrotów BLG</h2><button class="arc-button arc-button-outline" disabled="@Busy" @onclick="Reload">Odśwież ewidencję</button></div>
+        <div class="blg-source-info"><strong>Przyjęcia magazynowe są widoczne po wejściu do ewidencji lub jej odświeżeniu.</strong><small>Nowe dane Vendor do zatwierdzenia i kolejka DISPUTE zostaną podłączone w następnych etapach.</small></div>
+        <div class="blg-filters">
+            <div><label for="blg-search" class="arc-field-label">VRET / list / PO / produkt / konto / EAN</label><input id="blg-search" class="arc-input" maxlength="250" @bind="Search" disabled="@Busy" /></div>
+            <div><label for="blg-year" class="arc-field-label">Rok</label><select id="blg-year" class="arc-input" @bind="Year" disabled="@Busy"><option value="">Wszystkie lata</option>@foreach(var y in Years){<option value="@y">@y</option>}<option value="unknown">Brak daty</option></select></div>
+            <div><label for="blg-source" class="arc-field-label">Źródło</label><select id="blg-source" class="arc-input" @bind="Source" disabled="@Busy"><option value="">Wszystkie</option><option value="Excel">Excel BLG</option><option value="ARC">Przyjęcia ARC</option></select></div>
+            <div class="arc-actions"><label><input type="checkbox" @bind="ReviewOnly" disabled="@Busy" /> Tylko do weryfikacji</label><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="Apply">Szukaj</button></div>
         </div>
-        <div class="arc-actions" style="margin-top:12px"><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Offset==0)" @onclick="Previous">← Poprzednia</button><span>@(Data.Filtered==0?0:Offset+1)–@Math.Min(Offset+50,Data.Filtered) z @Data.Filtered</span><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Offset+50>=Data.Filtered)" @onclick="Next">Następna →</button></div>
-        <div class="table-responsive"><table class="arc-table"><thead><tr><th>Wiersz</th><th>Data</th><th>Nr zwrotu/lp</th><th>VRET</th><th>Vendor konto</th><th>PO</th><th>Produkt</th><th>Ilość</th><th>Status BLG</th><th>Kontrola</th><th>Szczegóły</th></tr></thead><tbody>
+        <div class="arc-actions" style="margin:12px 0"><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||Offset==0)" @onclick="Previous">← Poprzednia</button><span>@(Data.Filtered==0?0:Offset+1)–@Math.Min((long)Offset+50,Data.Filtered) z @Data.Filtered</span><button type="button" class="arc-button arc-button-outline" disabled="@(Busy||(long)Offset+50>=Data.Filtered)" @onclick="Next">Następna →</button></div>
+        <div class="table-responsive"><table class="arc-table blg-operational-table"><thead><tr><th>Źródło</th><th>Data</th><th>Nr zwrotu/lp</th><th>VRET</th><th>Vendor konto</th><th>PO</th><th>Produkt</th><th>Ilość Excel</th><th>Deklaracja pozycji</th><th>Odebrano ARC</th><th>Status BLG</th><th>Kontrola</th><th>Szczegóły</th></tr></thead><tbody>
             @foreach(var row in Data.Rows)
             {
-                <tr><td>@row.RowNumber</td><td>@row.Date</td><td>@row.Tracking</td><td>@row.Vret</td><td>@row.VendorRaw</td><td>@row.PO</td><td>@row.Product</td><td>@row.Quantity</td><td>@row.Status</td><td>@(row.Review?"Do weryfikacji":"OK")</td><td><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="() => { Detail = row; }">Pokaż</button></td></tr>
+                <tr @key="(row.Source,row.Id)"><td><span class="arc-pill @(row.Source=="ARC"?"arc-tone-ready":"arc-tone-waiting")">@row.Source</span><small>@(row.ExcelRow is long n?$"Wiersz {n}":$"Przyjęcie #{row.ReceiptId}")</small></td><td>@Show(row.Date)</td><td>@Show(row.Tracking)</td><td>@Show(row.Vret)</td><td>@Show(row.Vendor)</td><td>@Show(row.PO)</td><td class="blg-product-cell">@Show(row.Product)</td><td>@Show(row.ExcelQuantity)</td><td>@Show(row.DeclaredForLine)</td><td><strong>@Show(row.Received)</strong></td><td>@Show(row.Status)</td><td>@if(row.PossibleOverlap){<span class="arc-pill arc-tone-dispute">Możliwe pokrycie źródeł</span>}else if(row.Review || (row.CandidateCount>0&&row.CaseId is null)){<span class="arc-pill arc-tone-dispute">Do weryfikacji</span>}else{<span class="arc-pill arc-tone-waiting">Brak ostrzeżeń</span>}</td><td><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="() => { Detail = row; }">Pokaż</button></td></tr>
             }
         </tbody></table></div>
         @if(Data.Rows.Count==0){<div class="arc-empty">Brak wyników dla filtra.</div>}
-        @if(Detail is not null)
-        {
-            <ArcDetailDialog Title="Szczegóły wiersza BLG" OnClose="() => { Detail = null; }"><h3>Wiersz źródłowy @Detail.RowNumber</h3><p>Ostrzeżenia: @Detail.WarningsJson</p><pre class="arc-path" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:450px;overflow:auto">@Pretty(Detail.RawJson)</pre></ArcDetailDialog>
-        }
     </section>
-    <section class="arc-panel arc-section"><h2>Historia importów (ostatnie 30)</h2><div class="table-responsive"><table class="arc-table"><thead><tr><th>Wersja</th><th>Plik</th><th>Import</th><th>Wiersze</th><th>Do weryfikacji</th><th>Status</th></tr></thead><tbody>@foreach(var item in Data.History){<tr><td>#@item.Id</td><td>@item.FileName</td><td>@Local(item.ImportedUtc)</td><td>@item.Rows</td><td>@item.Review</td><td>@(item.Id==active.Id?"Aktywna":"Archiwalna")</td></tr>}</tbody></table></div></section>
+    @if(Data.History.Count>0)
+    {
+        <section class="arc-panel arc-section"><h2>Historia importów (ostatnie 30)</h2><div class="table-responsive"><table class="arc-table"><thead><tr><th>Wersja</th><th>Plik</th><th>Import</th><th>Wiersze</th><th>Do weryfikacji</th><th>Status</th></tr></thead><tbody>@foreach(var item in Data.History){<tr><td>#@item.Id</td><td>@item.FileName</td><td>@Local(item.ImportedUtc)</td><td>@item.Rows</td><td>@item.Review</td><td>@(item.Id==Data.Active?.Id?"Aktywna":"Archiwalna")</td></tr>}</tbody></table></div></section>
+    }
 }
-else if(Data is not null){<div class="arc-empty">Brak zaimportowanej ewidencji BLG.</div>}
+@if(Detail is not null)
+{
+    <ArcDetailDialog Title="Szczegóły zwrotu BLG" OnClose="() => { Detail = null; }"><BlgOperationalDetail Row="@Detail" ActiveImportId="@(Data?.Active?.Id)" /></ArcDetailDialog>
+}
 @code {
     private IReadOnlyList<string> Files=[];
     private static readonly string[] Years=Enumerable.Range(2021,Math.Max(1,DateTime.Now.Year-2021+1)).Reverse().Select(y=>y.ToString()).ToArray();
@@ -61,15 +70,16 @@ else if(Data is not null){<div class="arc-empty">Brak zaimportowanej ewidencji B
     private bool ReviewOnly,AppliedReview,Busy;
     private int Offset;
     private string? Error,Message;
-    private BlgPage? Data;
-    private BlgRow? Detail;
+    private BlgOperationalPage? Data;
+    private BlgOperationalRow? Detail;
+    private string Source="", AppliedSource="";
     protected override void OnInitialized()=>Reload();
     private void Reload(){Error=null;try{Files=Blg.ListLocalFiles();if(!Files.Contains(Selected,StringComparer.Ordinal))Selected=Files.Count==1?Files[0]:"";}catch(Exception ex){Files=[];Selected="";Error=$"Folder: {ex.Message}";}try{Load();}catch(Exception ex){Data=null;Error=$"Odczyt: {ex.Message}";}}
-    private void Load(){Detail=null;Data=Blg.Read(AppliedSearch,AppliedYear,AppliedReview,Offset);if(Offset>0&&Data.Rows.Count==0){Offset=0;Data=Blg.Read(AppliedSearch,AppliedYear,AppliedReview,Offset);}}
-    private void Apply(){AppliedSearch=Search;AppliedYear=Year;AppliedReview=ReviewOnly;Offset=0;Reload();}
+    private void Load(){Detail=null;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset);if(Offset>0&&Data.Rows.Count==0){Offset=0;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset);}}
+    private void Apply(){AppliedSearch=Search;AppliedYear=Year;AppliedReview=ReviewOnly;AppliedSource=Source;Offset=0;Reload();}
     private void Previous(){Offset=Math.Max(0,Offset-50);Reload();}
     private void Next(){Offset+=50;Reload();}
     private async Task Import(){if(Busy||string.IsNullOrEmpty(Selected))return;var file=Selected;Busy=true;Error=null;Message=null;try{var r=await Task.Run(()=>Blg.ImportLocal(file));Message=r.Duplicate?$"Plik już istnieje jako wersja #{r.Import.Id}; nie zmieniono aktywnej wersji.":$"Zapisano wersję #{r.Import.Id}: {r.Import.Rows} wierszy, {r.Import.Review} do weryfikacji.";Offset=0;Load();}catch(Exception ex){Error=$"Import: {ex.Message}";}finally{Busy=false;}}
     private static string Local(string text)=>DateTimeOffset.TryParse(text,out var date)?date.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss"):text;
-    private static string Pretty(string json){using var d=System.Text.Json.JsonDocument.Parse(json);return System.Text.Json.JsonSerializer.Serialize(d.RootElement,new System.Text.Json.JsonSerializerOptions{WriteIndented=true});}
+    private static string Show(string? value)=>string.IsNullOrWhiteSpace(value)?"—":value;
 }

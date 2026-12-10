@@ -22,6 +22,7 @@ builder.Services.AddSingleton<BlgReturnImportService>();
 builder.Services.AddSingleton<VendorComparisonService>();
 builder.Services.AddSingleton<WarehouseReceiptService>();
 builder.Services.AddSingleton<OperationalCaseService>();
+builder.Services.AddSingleton<BlgOperationalRegisterService>();
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();
