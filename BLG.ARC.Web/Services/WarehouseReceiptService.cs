@@ -28,6 +28,7 @@ public sealed class ReceiptDraftLine
     public bool IsSuggestion {get;init;}
     public int? SuggestedQuantity {get;init;}
     public bool Checked {get;set;}
+    public bool VariantConfirmed {get;set;}
     public int Received {get;set;}
     public string Condition {get;set;}="Nie oceniono";
 }
@@ -244,7 +245,7 @@ public sealed class WarehouseReceiptService(ArcDatabaseService database, Materia
         var sorted=result.OrderByDescending(x=>x.FullMatch).ThenBy(x=>x.HasOtherTracking).ThenByDescending(x=>x.Date,StringComparer.Ordinal).ThenBy(x=>x.Vret,StringComparer.Ordinal).ToArray();
         return new(true,sorted.Length==0?"Brak nowych, nieprzypisanych zwrotów Vendor pasujących do wszystkich produktów i ilości.":$"Znaleziono {sorted.Length} możliwych zwrotów. Wybierz właściwy tylko po sprawdzeniu dokumentów; produkt i ilość nie dowodzą tożsamości zwrotu.",sorted);
     }
-    public long Save(Guid request,ReceiptLookup lookup,ReceiptCandidate? candidate,string? manualVret,string? note,IReadOnlyList<ReceiptDraftLine> lines,ReceiptProductLink? productLink=null)
+    public long Save(Guid request,ReceiptLookup lookup,ReceiptCandidate? candidate,string? manualVret,string? note,IReadOnlyList<ReceiptDraftLine> lines,ReceiptProductLink? productLink=null,bool additionalConfirmed=false)
     {
         if(lines.Count==0||lines.Count>1000||!lines.Any(l=>l.Received>0))throw new ArgumentException("Wprowadź przynajmniej jedną odebraną sztukę.");
         if(lines.Any(l=>l.Received<0||l.Received>1000000||!Conditions.Contains(l.Condition)))throw new ArgumentException("Sprawdź ilości i stan produktów.");
@@ -254,15 +255,25 @@ public sealed class WarehouseReceiptService(ArcDatabaseService database, Materia
         if(candidate is not null&&(confirmed is null||!confirmed.Expected.SequenceEqual(candidate.Expected)||!confirmed.Suggested.SequenceEqual(candidate.Suggested)))throw new InvalidOperationException("Dane Vendor lub kartoteka zmieniły się. Wyszukaj list ponownie.");
         if(candidate is null&&fresh.Candidates.Count>0)throw new InvalidOperationException("Znaleziono profil Vendor. Wyszukaj list ponownie i wybierz zwrot.");
         if(!fresh.History.Select(h=>h.Id).SequenceEqual(lookup.History.Select(h=>h.Id)))throw new InvalidOperationException("Zapisano inne przyjęcie tego listu. Wyszukaj list ponownie i sprawdź wcześniejsze ilości.");
+        if(!fresh.Blg.SequenceEqual(lookup.Blg))throw new InvalidOperationException("Ewidencja BLG zmieniła się. Wyszukaj list ponownie.");
+        if((fresh.History.Count>0||fresh.Blg.Count>0)&&!additionalConfirmed)throw new InvalidOperationException("Potwierdź, że to nowa, wcześniej niezapisana partia.");
+        if(lines.Any(l=>(l.Expected.HasValue||l.IsSuggestion)&&l.Received>0&&!l.VariantConfirmed))throw new ArgumentException("Potwierdź fizyczny wariant każdego odebranego produktu Vendor.");
         var expected=confirmed?.Expected??[];
         var declared=lines.Where(l=>l.Expected.HasValue).ToArray();
+        var suggested=confirmed?.Suggested??[];
+        var proposed=lines.Where(l=>l.IsSuggestion).ToArray();
+        if(proposed.Any(l=>!l.Checked||l.Expected.HasValue)||proposed.Length!=suggested.Count||suggested.Any(e=>proposed.Count(l=>l.Ean==e.Ean&&l.PO==e.PO&&l.SuggestedQuantity==e.Quantity&&l.Product==e.Product&&l.MaterialCode==e.MaterialCode)!=1))throw new InvalidOperationException("Zmieniono pozycje kandydatów Vendor. Wyszukaj list ponownie.");
         if(declared.Any(l=>!l.Checked)||declared.Length!=expected.Count||expected.Any(e=>declared.Count(l=>l.Ean==e.Ean&&l.PO==e.PO&&l.Expected==e.Quantity&&l.Product==e.Product&&l.MaterialCode==e.MaterialCode)!=1))throw new InvalidOperationException("Zmieniono deklarowane pozycje. Wyszukaj list ponownie.");
-        foreach(var l in lines){Clean(l.Ean,250,"EAN");Clean(l.PO,250,"PO");Clean(l.MaterialCode,250,"indeks");if(Clean(l.Product,4000,"produkt").Length==0)throw new ArgumentException("Uzupełnij nazwę produktu.");if(l.Expected is null&&l.Received==0)throw new ArgumentException("Usuń dodatkowy produkt z ilością 0.");}
+        foreach(var l in lines){Clean(l.Ean,250,"EAN");Clean(l.PO,250,"PO");Clean(l.MaterialCode,250,"indeks");if(Clean(l.Product,4000,"produkt").Length==0)throw new ArgumentException("Uzupełnij nazwę produktu.");if(l.Expected is null&&!l.IsSuggestion&&l.Received==0)throw new ArgumentException("Usuń dodatkowy produkt z ilością 0.");}
         var vret=confirmed?.Vret??Clean(manualVret,250,"VRET");var comment=(note??"").Trim();if(comment.Length>4000)throw new ArgumentException("Uwaga może mieć najwyżej 4000 znaków.");
         using var c=Open();using var tx=c.BeginTransaction();
         using(var cmd=Cmd(c,tx,"SELECT Id FROM WarehouseReceipts WHERE RequestId=$req;",("$req",request.ToString("N"))))if(cmd.ExecuteScalar() is long old){tx.Commit();return old;}
         var historyNow=ReadHistory(c,tx,fresh.Tracking,null);
         if(!historyNow.Select(h=>h.Id).SequenceEqual(fresh.History.Select(h=>h.Id)))throw new InvalidOperationException("Zapisano inne przyjęcie tego listu. Odśwież formularz.");
+        var blgNow=new List<ReceiptBlgRow>();
+        using(var check=Cmd(c,tx,"SELECT Vret,Product,PurchaseOrder,Quantity,WorkStatus FROM BlgReturnRows WHERE ImportId=(SELECT MAX(Id) FROM BlgReturnImports) AND upper(trim(Tracking))=$tracking ORDER BY RowNumber;",("$tracking",fresh.Tracking)))
+        using(var r=check.ExecuteReader())while(r.Read())blgNow.Add(new(r.GetString(0),r.GetString(1),r.GetString(2),r.IsDBNull(3)?null:r.GetString(3),r.GetString(4)));
+        if(!blgNow.SequenceEqual(fresh.Blg))throw new InvalidOperationException("Ewidencja BLG zmieniła się. Wyszukaj list ponownie.");
         if(confirmed is not null)
         {using var cmd=Cmd(c,tx,"SELECT MAX(Id) FROM RegisterSnapshots WHERE RegisterId=$id;",("$id",confirmed.RegisterId));if(Convert.ToInt64(cmd.ExecuteScalar())!=confirmed.SnapshotId)throw new InvalidOperationException("Profil zmienił się. Wyszukaj ponownie.");}
         ReceiptProductLink? linked=null;
@@ -274,9 +285,19 @@ public sealed class WarehouseReceiptService(ArcDatabaseService database, Materia
             vret=linked.Vret;
         }
         var status=linked is not null?"Powiązane ręcznie – produkt i ilość, list niepotwierdzony w Vendor":confirmed is null?"Tymczasowe – bez profilu Vendor":expected.Count==0?"Do wyjaśnienia – przyjęto fizycznie, brak pewnej deklaracji listu":"Zapisane – porównaj łączne przyjęcia";
+        if(additionalConfirmed&&(fresh.History.Count>0||fresh.Blg.Count>0))status+=" · potwierdzono nową partię";
         using(var cmd=Cmd(c,tx,"INSERT INTO WarehouseReceipts(RequestId,Tracking,RegisterId,SnapshotId,Vret,SavedUtc,SourceStatus,Note) VALUES($req,$tracking,$reg,$snap,$vret,$utc,$status,$note);",("$req",request.ToString("N")),("$tracking",fresh.Tracking),("$reg",confirmed?.RegisterId??linked?.RegisterId),("$snap",confirmed?.SnapshotId??linked?.SnapshotId),("$vret",vret),("$utc",DateTimeOffset.UtcNow.ToString("O",CultureInfo.InvariantCulture)),("$status",status),("$note",comment)))cmd.ExecuteNonQuery();
         long receipt;using(var cmd=Cmd(c,tx,"SELECT last_insert_rowid();"))receipt=Convert.ToInt64(cmd.ExecuteScalar());
-        foreach(var l in lines)using(var cmd=Cmd(c,tx,"INSERT INTO WarehouseReceiptLines(ReceiptId,Ean,Product,MaterialCode,PurchaseOrder,Expected,Received,Condition) VALUES($id,$ean,$product,$code,$po,$exp,$received,$condition);",("$id",receipt),("$ean",l.Ean.Trim()),("$product",l.Product.Trim()),("$code",l.MaterialCode.Trim()),("$po",l.PO.Trim()),("$exp",l.Expected),("$received",l.Received),("$condition",l.Condition)))cmd.ExecuteNonQuery();
+        foreach(var l in lines.Where(l=>!l.IsSuggestion||l.Received>0))using(var cmd=Cmd(c,tx,"INSERT INTO WarehouseReceiptLines(ReceiptId,Ean,Product,MaterialCode,PurchaseOrder,Expected,Received,Condition) VALUES($id,$ean,$product,$code,$po,$exp,$received,$condition);",("$id",receipt),("$ean",l.Ean.Trim()),("$product",l.Product.Trim()),("$code",l.MaterialCode.Trim()),("$po",l.PO.Trim()),("$exp",l.Expected),("$received",l.Received),("$condition",confirmed is not null&&!l.Expected.HasValue&&!l.IsSuggestion&&(expected.Any(e=>Id(e.Ean)==Id(l.Ean)&&(Id(e.Product)!=Id(l.Product)||Id(e.MaterialCode)!=Id(l.MaterialCode)))||suggested.Any(e=>Id(e.Ean)==Id(l.Ean)&&(Id(e.Product)!=Id(l.Product)||Id(e.MaterialCode)!=Id(l.MaterialCode))))?"Inny":l.Condition)))cmd.ExecuteNonQuery();
+        // Preserve the actual confirmation evidence, including zero-quantity suggestions,
+        // without changing historical receipt rows or treating a suggested list as a declaration.
+        var evidence=JsonSerializer.Serialize(new{Version="ARC_018",AdditionalConfirmed=additionalConfirmed,
+            Lines=lines.Select(l=>new{l.Ean,l.MaterialCode,l.PO,l.Product,l.Expected,l.IsSuggestion,l.SuggestedQuantity,l.Received,l.Checked,l.VariantConfirmed}).ToArray()});
+        using(var cmd=Cmd(c,tx,"""
+            INSERT INTO OperationalCaseEvents(CaseId,RecordedUtc,EventType,ReceiptId,Detail)
+            SELECT CaseId,$utc,'ReceiptVerified',ReceiptId,$detail FROM OperationalReceiptLinks WHERE ReceiptId=$id;
+            """,("$utc",DateTimeOffset.UtcNow.ToString("O",CultureInfo.InvariantCulture)),("$id",receipt),("$detail",evidence)))
+            if(cmd.ExecuteNonQuery()!=1)throw new InvalidOperationException("Brak powiązania przyjęcia ze sprawą operacyjną.");
         tx.Commit();return receipt;
     }
 }
