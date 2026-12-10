@@ -22,7 +22,7 @@ public sealed class ReturnRegisterService(ArcDatabaseService database, VendorPro
 {
     public static IReadOnlyList<string> WorkStatuses { get; } = Array.AsReadOnly(new[]{"Nowy","W obsłudze","Do wyjaśnienia","Wstrzymany","Zakończony administracyjnie"});
     private readonly object gate=new();
-    private const string Columns="Id,VendorCode,ReturnId,Vret,Market,SourceStatus,QuantityStatus,Declared,Items,TrackingCount,WorkStatus,WorkRevision,SourceChangedUtc,LastSeenSyncId,(SELECT coalesce(sum(l.Received),0) FROM WarehouseReceipts w JOIN WarehouseReceiptLines l ON l.ReceiptId=w.Id WHERE w.RegisterId=ReturnRegister.Id)";
+    private const string Columns="Id,VendorCode,ReturnId,Vret,Market,SourceStatus,QuantityStatus,Declared,Items,TrackingCount,WorkStatus,WorkRevision,SourceChangedUtc,LastSeenSyncId,(SELECT coalesce(sum(l.Received),0) FROM OperationalReceiptVendor w JOIN WarehouseReceiptLines l ON l.ReceiptId=w.Id WHERE w.RegisterId=ReturnRegister.Id)";
     private static string Now()=>DateTimeOffset.UtcNow.ToString("O",CultureInfo.InvariantCulture);
     private static string? Number(decimal? n)=>n?.ToString("G29",CultureInfo.InvariantCulture);
     private static string? NullableText(SqliteDataReader r,int i)=>r.IsDBNull(i)?null:r.GetString(i);
@@ -110,7 +110,7 @@ public sealed class ReturnRegisterService(ArcDatabaseService database, VendorPro
         using(var r=cmd.ExecuteReader())if(r.Read())last=new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetInt32(3),r.GetInt32(4),r.GetInt32(5),r.GetInt32(6),r.GetInt32(7),r.GetInt32(8),r.GetInt32(9),JsonSerializer.Deserialize<string[]>(r.GetString(10))??[]);
         int total,filtered;
         using(var cmd=Command(c,tx,"SELECT count(*) FROM ReturnRegister;"))total=Convert.ToInt32(cmd.ExecuteScalar());
-        const string where=" WHERE ($status='Wszystkie' OR WorkStatus=$status) AND ($q='' OR instr(SearchText,$q)>0 OR EXISTS(SELECT 1 FROM WarehouseReceipts w WHERE w.RegisterId=ReturnRegister.Id AND instr(upper(w.Tracking),$q)>0)) ";
+        const string where=" WHERE ($status='Wszystkie' OR WorkStatus=$status) AND ($q='' OR instr(SearchText,$q)>0 OR EXISTS(SELECT 1 FROM OperationalReceiptVendor w WHERE w.RegisterId=ReturnRegister.Id AND instr(upper(w.Tracking),$q)>0)) ";
         var q=(search??"").Trim().ToUpperInvariant();
         using(var cmd=Command(c,tx,"SELECT count(*) FROM ReturnRegister"+where,("$status",status),("$q",q)))filtered=Convert.ToInt32(cmd.ExecuteScalar());
         var rows=new List<RegisterEntry>();

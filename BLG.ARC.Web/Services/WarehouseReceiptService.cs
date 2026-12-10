@@ -66,7 +66,7 @@ public sealed class WarehouseReceiptService(ArcDatabaseService database, Materia
                     candidates.Add((reader.GetInt64(0),reader.GetInt64(1),p));
             }
             using(var cmd=Cmd(c,tx,"""
-                SELECT Vret,Product,PurchaseOrder,Quantity,WorkStatus FROM BlgReturnRows
+                SELECT Vret,Product,PurchaseOrder,Quantity,WorkStatus FROM OperationalBlgVendor
                 WHERE ImportId=(SELECT MAX(Id) FROM BlgReturnImports) AND upper(trim(Tracking))=$tracking ORDER BY RowNumber;
                 """,("$tracking",tracking)))using(var r=cmd.ExecuteReader())while(r.Read())
                     blg.Add(new(r.GetString(0),r.GetString(1),r.GetString(2),r.IsDBNull(3)?null:r.GetString(3),r.GetString(4)));
@@ -172,13 +172,13 @@ public sealed class WarehouseReceiptService(ArcDatabaseService database, Materia
     {
         var heads=new List<(long Id,long? RegisterId,string Tracking,string Vret,string Saved,string Status,string Note)>();
         using(var cmd=Cmd(c,tx,"""
-            SELECT Id,RegisterId,Tracking,Vret,SavedUtc,SourceStatus,Note FROM WarehouseReceipts
+            SELECT Id,RegisterId,Tracking,Vret,SavedUtc,SourceStatus,Note FROM OperationalReceiptVendor
             WHERE ($tracking IS NULL OR Tracking=$tracking) AND ($reg IS NULL OR RegisterId=$reg)
             ORDER BY Id DESC LIMIT 100;
             """,("$tracking",tracking),("$reg",id)))using(var r=cmd.ExecuteReader())while(r.Read())heads.Add((r.GetInt64(0),r.IsDBNull(1)?null:r.GetInt64(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6)));
         var result=new List<ReceiptHistory>();foreach(var h in heads)
         {
-            var lines=new List<ReceiptSavedLine>();using(var cmd=Cmd(c,tx,"SELECT Ean,Product,MaterialCode,PurchaseOrder,Expected,Received,Condition FROM WarehouseReceiptLines WHERE ReceiptId=$id ORDER BY Id;",("$id",h.Id)))using(var r=cmd.ExecuteReader())while(r.Read())lines.Add(new(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.IsDBNull(4)?null:r.GetInt32(4),r.GetInt32(5),r.GetString(6)));
+            var lines=new List<ReceiptSavedLine>();using(var cmd=Cmd(c,tx,"SELECT Ean,Product,MaterialCode,PurchaseOrder,Expected,Received,Condition FROM OperationalReceiptLineVendor WHERE ReceiptId=$id ORDER BY Id;",("$id",h.Id)))using(var r=cmd.ExecuteReader())while(r.Read())lines.Add(new(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.IsDBNull(4)?null:r.GetInt32(4),r.GetInt32(5),r.GetString(6)));
             result.Add(new(h.Id,h.RegisterId,h.Tracking,h.Vret,h.Saved,h.Status,h.Note,lines));
         }return result;
     }
@@ -198,12 +198,12 @@ public sealed class WarehouseReceiptService(ArcDatabaseService database, Materia
         if(blgId is null)return new(false,"Najpierw zaimportuj aktualny Excel BLG, aby ustalić, które zwroty są nowe.",[]);
         // Exclude every possible existing BLG link, even when the account/market is incomplete.
         var blgVrets=new HashSet<string>(StringComparer.Ordinal);var blgTracks=new HashSet<string>(StringComparer.Ordinal);
-        using(var cmd=Cmd(c,tx,"SELECT Vret,Tracking FROM BlgReturnRows WHERE ImportId=$id;",("$id",blgId)))using(var r=cmd.ExecuteReader())while(r.Read())
+        using(var cmd=Cmd(c,tx,"SELECT Vret,Tracking FROM OperationalBlgVendor WHERE ImportId=$id;",("$id",blgId)))using(var r=cmd.ExecuteReader())while(r.Read())
         {var v=Id(r.GetString(0));var t=Id(r.GetString(1));if(v.Length>0)blgVrets.Add(v);if(t.Length>0)blgTracks.Add(t);}
         if(blgTracks.Contains(tracking))return new(true,"List istnieje już w Excelu BLG. Nie proponujemy przypisania go do nowego zwrotu.",[]);
         // Do not suggest a VRET which already has physical receipts. Partial receipt reconciliation is separate.
         var receivedRegisters=new HashSet<long>();var receivedVrets=new HashSet<string>(StringComparer.Ordinal);var receivedTracks=new HashSet<string>(StringComparer.Ordinal);
-        using(var cmd=Cmd(c,tx,"SELECT RegisterId,Vret,Tracking FROM WarehouseReceipts;"))using(var r=cmd.ExecuteReader())while(r.Read())
+        using(var cmd=Cmd(c,tx,"SELECT RegisterId,Vret,Tracking FROM OperationalReceiptVendor;"))using(var r=cmd.ExecuteReader())while(r.Read())
         {if(!r.IsDBNull(0))receivedRegisters.Add(r.GetInt64(0));var v=Id(r.GetString(1));var t=Id(r.GetString(2));if(v.Length>0)receivedVrets.Add(v);if(t.Length>0)receivedTracks.Add(t);}
         if(receivedTracks.Contains(tracking))return new(true,"List ma wcześniejsze przyjęcie. Sprawdź historię; nie sugerujemy nowego VRET.",[]);
         var draftTotals=actual.GroupBy(l=>Id(l.Ean)).ToDictionary(g=>g.Key,g=>g.Sum(l=>(long)l.Received),StringComparer.Ordinal);
@@ -271,7 +271,7 @@ public sealed class WarehouseReceiptService(ArcDatabaseService database, Materia
         var historyNow=ReadHistory(c,tx,fresh.Tracking,null);
         if(!historyNow.Select(h=>h.Id).SequenceEqual(fresh.History.Select(h=>h.Id)))throw new InvalidOperationException("Zapisano inne przyjęcie tego listu. Odśwież formularz.");
         var blgNow=new List<ReceiptBlgRow>();
-        using(var check=Cmd(c,tx,"SELECT Vret,Product,PurchaseOrder,Quantity,WorkStatus FROM BlgReturnRows WHERE ImportId=(SELECT MAX(Id) FROM BlgReturnImports) AND upper(trim(Tracking))=$tracking ORDER BY RowNumber;",("$tracking",fresh.Tracking)))
+        using(var check=Cmd(c,tx,"SELECT Vret,Product,PurchaseOrder,Quantity,WorkStatus FROM OperationalBlgVendor WHERE ImportId=(SELECT MAX(Id) FROM BlgReturnImports) AND upper(trim(Tracking))=$tracking ORDER BY RowNumber;",("$tracking",fresh.Tracking)))
         using(var r=check.ExecuteReader())while(r.Read())blgNow.Add(new(r.GetString(0),r.GetString(1),r.GetString(2),r.IsDBNull(3)?null:r.GetString(3),r.GetString(4)));
         if(!blgNow.SequenceEqual(fresh.Blg))throw new InvalidOperationException("Ewidencja BLG zmieniła się. Wyszukaj list ponownie.");
         if(confirmed is not null)

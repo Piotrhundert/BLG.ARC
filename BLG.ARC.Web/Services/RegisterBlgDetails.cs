@@ -47,7 +47,7 @@ internal static class RegisterBlgDetails
         {
             cmd.Transaction=tx;cmd.CommandText="""
                 SELECT RowNumber,ReturnDate,Tracking,Vret,VendorRaw,PurchaseOrder,Product,Quantity,WorkStatus,RawJson,NeedsReview
-                FROM BlgReturnRows WHERE ImportId=$import AND Vret=$vret AND VendorCode=$vendor AND Market=$market
+                FROM OperationalBlgVendor WHERE ImportId=$import AND Vret=$vret AND VendorCode=$vendor AND Market=$market
                 ORDER BY RowNumber;
                 """;
             cmd.Parameters.AddWithValue("$import",import);cmd.Parameters.AddWithValue("$vret",vret);cmd.Parameters.AddWithValue("$vendor",vendor);cmd.Parameters.AddWithValue("$market",market);
@@ -60,6 +60,6 @@ internal static class RegisterBlgDetails
                 rows.Add(new(r.GetInt64(0),r.IsDBNull(1)?null:r.GetString(1),tracking,r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6),r.IsDBNull(7)?null:r.GetString(7),r.GetString(8),fields,r.GetInt32(10)!=0,track.Count>0&&normalized.Length>0&&!track.Contains(normalized)));
             }
         }
-        tx.Commit();return new(import,file,utc,rows.Count==0?"Brak wierszy z dokładnie tym VRET, kontem i rynkiem w aktywnym Excelu. Sprawdź również Weryfikację Vendor.":"Wiersze z aktualnego Excela o tym samym VRET, koncie i rynku. Nie stanowią automatycznego potwierdzenia przyjęcia.",rows);
+        tx.Commit();return new(import,file,utc,rows.Count==0?"Brak wierszy z dokładnie tym VRET, kontem i rynkiem w aktywnym Excelu. Sprawdź również Weryfikację Vendor.":"Wiersze z aktualnego Excela o tym samym VRET, koncie i rynku (również zatwierdzone powiązania). Karta pól źródłowych pozostaje niezmieniona; wpis Excel nie stanowi automatycznego potwierdzenia przyjęcia.",rows);
     }
 }

@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Persistence;
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
 internal static class ArcSchema
 {
-    public const int Version = 8;
+    public const int Version = 9;
 
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
@@ -356,5 +356,70 @@ internal static class ArcSchema
             WHERE b.ImportId=(SELECT max(Id) FROM BlgReturnImports)
             GROUP BY b.Id;
         PRAGMA user_version=8;
+        """;
+
+    // ARC-020: confirmation of late Vendor data; source rows remain immutable.
+    public const string UpgradeVersion8To9 = """
+        ALTER TABLE OperationalCases ADD COLUMN SupersededByCaseId INTEGER NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT;
+        CREATE TABLE OperationalVendorConfirmations (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            CaseId INTEGER NOT NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            ReceiptId INTEGER NULL UNIQUE REFERENCES WarehouseReceipts(Id) ON DELETE RESTRICT,
+            BlgRowId INTEGER NULL UNIQUE REFERENCES BlgReturnRows(Id) ON DELETE RESTRICT,
+            SnapshotId INTEGER NOT NULL REFERENCES RegisterSnapshots(Id) ON DELETE RESTRICT,
+            ConfirmedUtc TEXT NOT NULL,
+            Evidence TEXT NOT NULL CHECK(json_valid(Evidence)),
+            CHECK((ReceiptId IS NULL)<>(BlgRowId IS NULL))
+        );
+        CREATE VIEW OperationalReceiptVendor AS
+            SELECT w.Id,w.Tracking,w.Vret AS OriginalVret,coalesce(nullif(json_extract(vc.Evidence,'$.Vret'),''),nullif(w.Vret,''),v.Vret,'') AS Vret,
+                   c.RegisterId,c.Id AS CaseId,w.SavedUtc,
+                   CASE WHEN vc.Id IS NULL THEN w.SourceStatus WHEN c.Stage='Verified' THEN 'Powiązano z Vendor' ELSE 'Powiązano z Vendor – do weryfikacji' END AS SourceStatus,w.Note
+            FROM WarehouseReceipts w JOIN OperationalReceiptLinks l ON l.ReceiptId=w.Id
+            JOIN OperationalCases c ON c.Id=l.CaseId LEFT JOIN ReturnRegister v ON v.Id=c.RegisterId
+            LEFT JOIN OperationalVendorConfirmations vc ON vc.ReceiptId=w.Id;
+        CREATE VIEW OperationalReceiptLineVendor AS
+            SELECT p.Id,p.ReceiptId,p.Ean,p.Product,p.MaterialCode,
+                coalesce(nullif(p.PurchaseOrder,''),(SELECT json_extract(m.value,'$.PO') FROM json_each(vc.Evidence,'$.LineMatches') m WHERE json_extract(m.value,'$.Id')=p.Id LIMIT 1),'') AS PurchaseOrder,
+                p.Expected,p.Received,p.Condition
+            FROM WarehouseReceiptLines p LEFT JOIN OperationalVendorConfirmations vc ON vc.ReceiptId=p.ReceiptId;
+        CREATE VIEW OperationalBlgVendor AS
+            SELECT b.Id,b.ImportId,b.RowNumber,b.ReturnDate,b.Tracking,
+                coalesce(nullif(json_extract(vc.Evidence,'$.Vret'),''),b.Vret) AS Vret,
+                CASE WHEN vc.Id IS NULL THEN b.VendorRaw ELSE json_extract(vc.Evidence,'$.Vendor')||' ('||json_extract(vc.Evidence,'$.Market')||')' END AS VendorRaw,
+                coalesce(json_extract(vc.Evidence,'$.Vendor'),b.VendorCode) AS VendorCode,
+                coalesce(json_extract(vc.Evidence,'$.Market'),b.Market) AS Market,
+                coalesce(nullif(b.PurchaseOrder,''),json_extract(vc.Evidence,'$.LineMatches[0].PO'),'') AS PurchaseOrder,
+                b.Product,b.Quantity,b.WorkStatus,b.RawJson,b.WarningsJson,b.NeedsReview,b.SearchText
+            FROM BlgReturnRows b LEFT JOIN OperationalVendorConfirmations vc ON vc.BlgRowId=b.Id;
+        CREATE VIEW OperationalPendingVendorLinks AS
+            WITH latest AS MATERIALIZED (
+                SELECT c.Id AS CaseId,c.Revision,r.Id AS RegisterId,r.Vret,r.VendorCode,r.Market,s.Id AS SnapshotId,s.ProfileJson
+                FROM OperationalCases c JOIN ReturnRegister r ON r.Id=c.RegisterId
+                JOIN RegisterSnapshots s ON s.Id=(SELECT max(Id) FROM RegisterSnapshots WHERE RegisterId=r.Id)
+                WHERE c.SupersededByCaseId IS NULL
+            ), tracks AS MATERIALIZED (
+                SELECT CaseId,upper(trim(json_extract(t.value,'$.TrackingId'))) AS Tracking FROM latest,json_each(ProfileJson,'$.Tracking') t
+                UNION
+                SELECT CaseId,upper(trim(json_extract(i.value,'$.Fields.TrackingNumber'))) FROM latest,json_each(ProfileJson,'$.Items') f,json_each(f.value,'$.Rows') i
+            ), sources AS MATERIALIZED (
+                SELECT 'ARC' AS Source,w.Id AS SourceId,w.Tracking,w.Vret,'' AS VendorCode,'' AS Market
+                FROM WarehouseReceipts w JOIN OperationalReceiptLinks l ON l.ReceiptId=w.Id
+                JOIN OperationalCases c ON c.Id=l.CaseId WHERE c.RegisterId IS NULL AND c.SupersededByCaseId IS NULL
+                UNION ALL
+                SELECT 'Excel',b.Id,b.Tracking,b.Vret,b.VendorCode,b.Market
+                FROM BlgReturnRows b LEFT JOIN OperationalBlgLinks l ON l.BlgRowId=b.Id
+                WHERE b.ImportId=(SELECT max(Id) FROM BlgReturnImports) AND l.BlgRowId IS NULL
+                  AND (trim(b.Vret)='' OR trim(b.VendorCode)='' OR trim(b.Market)='' OR trim(b.PurchaseOrder)='')
+            )
+            SELECT a.Source,a.SourceId,count(*) AS CandidateCount,
+                CASE WHEN count(*)=1 AND max(CASE WHEN l.Market IN ('DE','FR','BE','SE','NL','PL','UK','ES','IT')
+                    AND substr(l.Vret,1,4)='VRET' AND length(l.Vret)>4
+                    AND (trim(a.Vret)='' OR upper(trim(a.Vret))=l.Vret)
+                    AND (trim(a.VendorCode)='' OR upper(trim(a.VendorCode))=l.VendorCode)
+                    AND (trim(a.Market)='' OR upper(trim(a.Market))=l.Market) THEN 1 ELSE 0 END)=1 THEN max(l.CaseId) END AS CandidateCaseId
+            FROM sources a JOIN tracks t ON t.Tracking=upper(trim(a.Tracking)) AND t.Tracking<>''
+            JOIN latest l ON l.CaseId=t.CaseId GROUP BY a.Source,a.SourceId;
+        PRAGMA user_version=9;
         """;
 }

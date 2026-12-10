@@ -23,7 +23,7 @@ public sealed class OperationalCaseService(ArcDatabaseService database)
             var cmd=c.CreateCommand();cmd.Transaction=tx;cmd.CommandText=sql;return cmd;
         }
         long Count(string sql){using var cmd=Command(sql);return Convert.ToInt64(cmd.ExecuteScalar());}
-        var cases=Count("SELECT count(*) FROM OperationalCases;");
+        var cases=Count("SELECT count(*) FROM OperationalCases WHERE SupersededByCaseId IS NULL;");
         var vendor=Count("SELECT count(*) FROM OperationalCases WHERE RegisterId IS NOT NULL;");
         var receipts=Count("SELECT count(*) FROM WarehouseReceipts;");
         var linked=Count("SELECT count(*) FROM OperationalReceiptLinks;");
@@ -38,7 +38,7 @@ public sealed class OperationalCaseService(ArcDatabaseService database)
         const string fromSql="""
             FROM OperationalCases o LEFT JOIN ReturnRegister v ON v.Id=o.RegisterId
             LEFT JOIN WarehouseReceipts origin ON origin.Id=o.OriginReceiptId
-            WHERE ($kind='all' OR ($kind='vendor' AND o.RegisterId IS NOT NULL) OR ($kind='receipt' AND o.OriginReceiptId IS NOT NULL))
+            WHERE o.SupersededByCaseId IS NULL AND ($kind='all' OR ($kind='vendor' AND o.RegisterId IS NOT NULL) OR ($kind='receipt' AND o.OriginReceiptId IS NOT NULL))
               AND ($q='' OR instr(upper(coalesce(v.SearchText,'')),$q)>0 OR instr(upper(coalesce(origin.Vret,'')),$q)>0
                 OR instr(CAST(o.Id AS TEXT),$q)>0 OR EXISTS(
                     SELECT 1 FROM OperationalReceiptLinks l JOIN WarehouseReceipts w ON w.Id=l.ReceiptId

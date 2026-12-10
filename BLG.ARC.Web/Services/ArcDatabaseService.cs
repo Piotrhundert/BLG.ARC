@@ -158,6 +158,20 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
                     }
                     migration.Commit();
                 }
+                if (version == 8)
+                {
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 8)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion8To9;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
                 if (version != ArcSchema.Version)
                     throw new InvalidOperationException($"Nieobsługiwana wersja schematu: {version}. Oczekiwano {ArcSchema.Version}. Nie zmieniono danych.");
 

@@ -25,7 +25,7 @@
             <dt>Niejednoznaczność / rynek</dt><dd>@Data.ExcelReview</dd>
             <dt>Bez kandydata po tych polach</dt><dd>@Data.ExcelWithoutCandidate</dd>
         </dl>
-        <p class="arc-help">To liczba wierszy, nie zwrotów ani sztuk. Brak kandydata nie oznacza braku w Vendor; na tym etapie nie sprawdzamy alternatywnego dopasowania po trackingu ani produktach. Nie sumujemy danych Excel z ilościami magazynowymi.</p>
+        <p class="arc-help">To liczba wierszy, nie zwrotów ani sztuk. Brak kandydata nie oznacza braku w Vendor; tu liczymy tylko VRET + konto + rynek; kandydaci po trackingu są dostępni w Zwrotach BLG. Nie sumujemy danych Excel z ilościami magazynowymi.</p>
         <a class="arc-text-link" href="blg-returns">Otwórz Zwroty BLG →</a>
     </section>
 }
@@ -43,15 +43,15 @@
             <span>@(Data.Rows.Count==0?0:Offset+1)–@(Offset+Data.Rows.Count) z @Data.Filtered</span>
             <button type="button" class="arc-button arc-button-outline" disabled="@(Offset+OperationalCaseService.PageSize>=Data.Filtered)" @onclick="Next">Następna →</button>
         </div>
-        <div class="table-responsive"><table class="arc-table"><thead><tr><th>Sprawa</th><th>Profil / VRET</th><th>Rynek / konto</th><th>Ostatni list z przyjęcia</th><th>Summary</th><th>Items</th><th>Przyjęcia</th><th>Odebrano w ARC</th><th>Źródło</th></tr></thead><tbody>
+        <div class="table-responsive"><table class="arc-table"><thead><tr><th>Sprawa</th><th>Profil / VRET</th><th>Rynek / konto</th><th>Ostatni list z przyjęcia</th><th>Summary</th><th>Items</th><th>Przyjęcia</th><th>Odebrano w ARC</th><th>Źródło</th><th>Etap operacyjny (techniczny)</th></tr></thead><tbody>
         @foreach(var row in Data.Rows)
         {
-            <tr @key="row.Id"><td><strong>#@row.Id</strong></td><td>@Show(row.Vret)<br/><small>@(row.RegisterId.HasValue?$"Profil #{row.RegisterId}":"Brak profilu")</small></td><td>@Show(row.Market) / @Show(row.Vendor)</td><td>@Show(row.Tracking)</td><td>@Show(row.Declared)</td><td>@Show(row.Items)</td><td>@row.Receipts</td><td>@(row.Received?.ToString()??"—")</td><td><span class="arc-pill">@(row.RegisterId.HasValue?"Vendor":"Przyjęcie bez profilu")</span></td></tr>
+            <tr @key="row.Id"><td><strong>#@row.Id</strong></td><td>@Show(row.Vret)<br/><small>@(row.RegisterId.HasValue?$"Profil #{row.RegisterId}":"Brak profilu")</small></td><td>@Show(row.Market) / @Show(row.Vendor)</td><td>@Show(row.Tracking)</td><td>@Show(row.Declared)</td><td>@Show(row.Items)</td><td>@row.Receipts</td><td>@(row.Received?.ToString()??"—")</td><td><span class="arc-pill">@(row.RegisterId.HasValue?"Vendor":"Przyjęcie bez profilu")</span></td><td>@row.Stage</td></tr>
         }
         </tbody></table></div>
         @if(Data.Rows.Count==0){<p class="arc-empty">Brak spraw spełniających filtr.</p>}
     }
-    <p class="arc-help">Przyjęcia bez profilu pozostają osobnymi sprawami technicznymi (również przy identycznym liście); ich późniejsze potwierdzone łączenie będzie realizowane w ARC_020. Identyfikatory istniejących spraw nie zmieniają się podczas importu.</p>
+    <p class="arc-help">Przyjęcia bez profilu pozostają osobnymi sprawami technicznymi. Po zatwierdzeniu powiązania źródłowa sprawa pozostaje w historii, lecz nie jest liczona ponownie jako aktywna. Identyfikatory istniejących spraw nie zmieniają się podczas importu.</p>
 </section>
 @code {
     private OperationalCasePage? Data;private string? Error;private string Search="",Kind="all";private int Offset;

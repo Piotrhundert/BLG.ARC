@@ -66,7 +66,7 @@ public sealed class VendorComparisonService(ArcDatabaseService database)
         {
             cmd.Transaction=tx;cmd.CommandText="""
                 SELECT RowNumber,ReturnDate,Tracking,Vret,VendorCode,Market,VendorRaw,PurchaseOrder,Product,Quantity,WorkStatus,NeedsReview,WarningsJson
-                FROM BlgReturnRows WHERE ImportId=$id ORDER BY RowNumber;
+                FROM OperationalBlgVendor WHERE ImportId=$id ORDER BY RowNumber;
                 """;cmd.Parameters.AddWithValue("$id",importId);using var r=cmd.ExecuteReader();
             while(r.Read())blg.Add(new(r.GetInt64(0),r.IsDBNull(1)?null:r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),Quantity(r.IsDBNull(9)?null:r.GetString(9)),r.GetString(10),r.GetInt32(11)!=0,r.GetString(12)));
         }
@@ -84,8 +84,8 @@ public sealed class VendorComparisonService(ArcDatabaseService database)
             SELECT w.Id,w.RegisterId,coalesce(r.ReturnId,''),coalesce(r.VendorCode,''),coalesce(r.Market,''),
                    w.Vret,w.Tracking,w.SavedUtc,w.SourceStatus,w.Note,
                    l.Ean,l.Product,l.MaterialCode,l.PurchaseOrder,l.Received,l.Condition
-            FROM WarehouseReceipts w LEFT JOIN ReturnRegister r ON r.Id=w.RegisterId
-            JOIN WarehouseReceiptLines l ON l.ReceiptId=w.Id ORDER BY w.Id,l.Id;
+            FROM OperationalReceiptVendor w LEFT JOIN ReturnRegister r ON r.Id=w.RegisterId
+            JOIN OperationalReceiptLineVendor l ON l.ReceiptId=w.Id ORDER BY w.Id,l.Id;
             """;
         using var reader=cmd.ExecuteReader();
         var result=new List<ComparisonReceipt>();

@@ -38,7 +38,7 @@
     </section>
     <section class="arc-panel arc-section">
         <div class="arc-section-heading"><h2>Ewidencja zwrotów BLG</h2><button class="arc-button arc-button-outline" disabled="@Busy" @onclick="Reload">Odśwież ewidencję</button></div>
-        <div class="blg-source-info"><strong>Przyjęcia magazynowe są widoczne po wejściu do ewidencji lub jej odświeżeniu.</strong><small>Nowe dane Vendor do zatwierdzenia i kolejka DISPUTE zostaną podłączone w następnych etapach.</small></div>
+        <div class="blg-vendor-banner"><div><strong>Nowe dane Vendor do potwierdzenia: @Data.PendingVendorCount</strong><small>Liczymy jednoznacznych kandydatów (przyjęcia lub wiersze Excel), nie sztuki. Konflikty pozostają w filtrze „Tylko do weryfikacji”.</small></div><button class="arc-button arc-button-outline" disabled="@Busy" @onclick="TogglePending">@(PendingOnly?"Pokaż wszystkie":"Pokaż do potwierdzenia")</button></div>
         <div class="blg-filters">
             <div><label for="blg-search" class="arc-field-label">VRET / list / PO / produkt / konto / EAN</label><input id="blg-search" class="arc-input" maxlength="250" @bind="Search" disabled="@Busy" /></div>
             <div><label for="blg-year" class="arc-field-label">Rok</label><select id="blg-year" class="arc-input" @bind="Year" disabled="@Busy"><option value="">Wszystkie lata</option>@foreach(var y in Years){<option value="@y">@y</option>}<option value="unknown">Brak daty</option></select></div>
@@ -49,7 +49,7 @@
         <div class="table-responsive"><table class="arc-table blg-operational-table"><thead><tr><th>Źródło</th><th>Data</th><th>Nr zwrotu/lp</th><th>VRET</th><th>Vendor konto</th><th>PO</th><th>Produkt</th><th>Ilość Excel</th><th>Deklaracja pozycji</th><th>Odebrano ARC</th><th>Status BLG</th><th>Kontrola</th><th>Szczegóły</th></tr></thead><tbody>
             @foreach(var row in Data.Rows)
             {
-                <tr @key="(row.Source,row.Id)"><td><span class="arc-pill @(row.Source=="ARC"?"arc-tone-ready":"arc-tone-waiting")">@row.Source</span><small>@(row.ExcelRow is long n?$"Wiersz {n}":$"Przyjęcie #{row.ReceiptId}")</small></td><td>@Show(row.Date)</td><td>@Show(row.Tracking)</td><td>@Show(row.Vret)</td><td>@Show(row.Vendor)</td><td>@Show(row.PO)</td><td class="blg-product-cell">@Show(row.Product)</td><td>@Show(row.ExcelQuantity)</td><td>@Show(row.DeclaredForLine)</td><td><strong>@Show(row.Received)</strong></td><td>@Show(row.Status)</td><td>@if(row.PossibleOverlap){<span class="arc-pill arc-tone-dispute">Możliwe pokrycie źródeł</span>}else if(row.Review || (row.CandidateCount>0&&row.CaseId is null)){<span class="arc-pill arc-tone-dispute">Do weryfikacji</span>}else{<span class="arc-pill arc-tone-waiting">Brak ostrzeżeń</span>}</td><td><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="() => { Detail = row; }">Pokaż</button></td></tr>
+                <tr @key="(row.Source,row.Id)" class="@(row.PendingVendor&&row.PendingVendorCaseId.HasValue?"blg-vendor-pending":"")"><td><span class="arc-pill @(row.Source=="ARC"?"arc-tone-ready":"arc-tone-waiting")">@row.Source</span><small>@(row.ExcelRow is long n?$"Wiersz {n}":$"Przyjęcie #{row.ReceiptId}")</small></td><td>@Show(row.Date)</td><td>@Show(row.Tracking)</td><td>@Show(row.Vret)</td><td>@Show(row.Vendor)</td><td>@Show(row.PO)</td><td class="blg-product-cell">@Show(row.Product)</td><td>@Show(row.ExcelQuantity)</td><td>@Show(row.DeclaredForLine)</td><td><strong>@Show(row.Received)</strong></td><td>@Show(row.Status)</td><td>@if(row.PendingVendor){<span class="arc-pill @(row.PendingVendorCaseId.HasValue?"arc-tone-new":"arc-tone-dispute")">@(row.PendingVendorCaseId.HasValue?"Nowe dane Vendor":"Niejednoznaczny kandydat")</span>}else if(row.PossibleOverlap){<span class="arc-pill arc-tone-dispute">Możliwe pokrycie źródeł</span>}else if(row.Review || (row.CandidateCount>0&&row.CaseId is null)){<span class="arc-pill arc-tone-dispute">Do weryfikacji</span>}else{<span class="arc-pill arc-tone-waiting">Brak ostrzeżeń</span>}</td><td><button type="button" class="arc-button arc-button-outline" disabled="@Busy" @onclick="() => { Detail = row; }">@(row.PendingVendorCaseId.HasValue?"Potwierdź":"Pokaż")</button></td></tr>
             }
         </tbody></table></div>
         @if(Data.Rows.Count==0){<div class="arc-empty">Brak wyników dla filtra.</div>}
@@ -61,13 +61,17 @@
 }
 @if(Detail is not null)
 {
-    <ArcDetailDialog Title="Szczegóły zwrotu BLG" OnClose="() => { Detail = null; }"><BlgOperationalDetail Row="@Detail" ActiveImportId="@(Data?.Active?.Id)" /></ArcDetailDialog>
+    <ArcDetailDialog Title="Szczegóły zwrotu BLG" OnClose="() => { Detail = null; }">@if(Detail.PendingVendorCaseId.HasValue)
+        {
+            <VendorLinkConfirmation @key="(Detail.Source,Detail.Id)" Source="@Detail.Source" SourceId="@(Detail.ReceiptId??Detail.Id)" OnConfirmed="LinkConfirmed" />
+        }
+        <BlgOperationalDetail Row="@Detail" ActiveImportId="@(Data?.Active?.Id)" /></ArcDetailDialog>
 }
 @code {
     private IReadOnlyList<string> Files=[];
     private static readonly string[] Years=Enumerable.Range(2021,Math.Max(1,DateTime.Now.Year-2021+1)).Reverse().Select(y=>y.ToString()).ToArray();
     private string Selected="",Search="",Year=DateTime.Now.Year.ToString(),AppliedSearch="",AppliedYear=DateTime.Now.Year.ToString();
-    private bool ReviewOnly,AppliedReview,Busy;
+    private bool ReviewOnly,AppliedReview,Busy,PendingOnly;
     private int Offset;
     private string? Error,Message;
     private BlgOperationalPage? Data;
@@ -75,7 +79,9 @@
     private string Source="", AppliedSource="";
     protected override void OnInitialized()=>Reload();
     private void Reload(){Error=null;try{Files=Blg.ListLocalFiles();if(!Files.Contains(Selected,StringComparer.Ordinal))Selected=Files.Count==1?Files[0]:"";}catch(Exception ex){Files=[];Selected="";Error=$"Folder: {ex.Message}";}try{Load();}catch(Exception ex){Data=null;Error=$"Odczyt: {ex.Message}";}}
-    private void Load(){Detail=null;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset);if(Offset>0&&Data.Rows.Count==0){Offset=0;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset);}}
+    private void Load(){Detail=null;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset,PendingOnly);if(Offset>0&&Data.Rows.Count==0){Offset=0;Data=Register.Read(AppliedSearch,AppliedYear,AppliedReview,AppliedSource,Offset,PendingOnly);}}
+    private void TogglePending(){PendingOnly=!PendingOnly;if(PendingOnly){Search=AppliedSearch="";Year=AppliedYear="";Source=AppliedSource="";ReviewOnly=AppliedReview=false;}Offset=0;Reload();}
+    private void LinkConfirmed(){Detail=null;Message="Zatwierdzono powiązanie Vendor. Fizyczne ilości i dane źródłowe pozostały bez zmian.";Reload();}
     private void Apply(){AppliedSearch=Search;AppliedYear=Year;AppliedReview=ReviewOnly;AppliedSource=Source;Offset=0;Reload();}
     private void Previous(){Offset=Math.Max(0,Offset-50);Reload();}
     private void Next(){Offset+=50;Reload();}

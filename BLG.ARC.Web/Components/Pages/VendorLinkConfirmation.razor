@@ -1,0 +1,49 @@
+@using BLG.ARC.Web.Services
+@inject OperationalVendorLinkService Links
+<section class="blg-vendor-confirm">
+    <header><h3>Nowe dane z synchronizacji Vendor</h3><span>Porównaj wpis BLG z najnowszym profilem. Ilości źródłowe pozostaną bez zmian.</span></header>
+    <div class="confirm-body">
+        @if(Error is not null){<div class="arc-feedback arc-feedback-error" role="alert">@Error</div>}
+        @if(Proposal is not null)
+        {
+            <div class="table-responsive"><table class="arc-table"><thead><tr><th>Pole</th><th>Wpis BLG</th><th>Dane Vendor</th></tr></thead><tbody>
+                <tr><td>List przewozowy</td><td>@Proposal.Tracking</td><td>@Proposal.Tracking</td></tr>
+                <tr><td>VRET</td><td>@Show(Proposal.OldVret)</td><td><strong>@Proposal.Vret</strong></td></tr>
+                <tr><td>Return ID / konto / rynek</td><td>Wpis źródłowy poniżej</td><td>@Proposal.ReturnId · @Proposal.Vendor · @Proposal.Market</td></tr>
+                <tr><td>Kontrola raportów Vendor</td><td>—</td><td>Summary: @Show(Proposal.Summary) · Items: @Show(Proposal.Items) · @Proposal.QuantityStatus</td></tr>
+            </tbody></table></div>
+            <h4>Produkty BLG (@(Source=="ARC"?"faktycznie odebrane":"ilości z Excela"))</h4>
+            <div class="table-responsive"><table class="arc-table"><thead><tr><th>Produkt / wariant</th><th>EAN</th><th>PO</th><th>Ilość</th><th>Kontrola</th></tr></thead><tbody>
+                @foreach(var l in Proposal.Actual){<tr><td>@l.Product</td><td>@Show(l.Ean)</td><td>@Show(l.PO)</td><td>@l.Quantity</td><td>@Comparison(l)</td></tr>}
+            </tbody></table></div>
+            <h4>@(Proposal.Direct?"Deklaracja Vendor dla tego listu":"Pozycje Vendor – kontekst do weryfikacji, nie pewna deklaracja listu")</h4>
+            <div class="table-responsive"><table class="arc-table"><thead><tr><th>Produkt / wariant</th><th>EAN</th><th>PO</th><th>Ilość</th></tr></thead><tbody>
+                @foreach(var l in Proposal.Declared){<tr><td>@l.Product</td><td>@Show(l.Ean)</td><td>@Show(l.PO)</td><td>@l.Quantity</td></tr>}
+            </tbody></table></div>
+            @if(Proposal.Direct){<p>Różnica ilości (BLG − Vendor) dla porównywanych pozycji: @(Proposal.Actual.All(l=>l.Quantity.HasValue)&&Proposal.Declared.All(l=>l.Quantity.HasValue)?(Proposal.Actual.Sum(l=>l.Quantity!.Value)-Proposal.Declared.Sum(l=>l.Quantity!.Value)).ToString():"Brak danych").</p>}
+            @if(Proposal.Complete){<div class="arc-feedback arc-feedback-success">Zgodne dane listu i zwrotu. Zatwierdzenie powiąże przyjęcie z Vendor; korekta nadal wymaga osobnego zatwierdzenia.</div>}
+            else{<div class="arc-feedback arc-feedback-warning"><strong>Wymagana dalsza weryfikacja</strong><p>@(Proposal.Consistent?"Zgodność pozycji listu nie potwierdza jeszcze całego zwrotu.":"Różnica, brak pewnej deklaracji listu lub niejednoznaczne produkty/ilości.") Nie przesądzamy o braku dostawy ani o winie; DISPUTE zostanie obsłużone w kolejnym etapie.</p></div>}
+            @if(Proposal.Warning is not null){<div class="arc-feedback arc-feedback-warning">@Proposal.Warning</div>}
+            <label class="confirm-check"><input type="checkbox" @bind="Accepted" disabled="@(Busy||Proposal.Warning is not null)"/> Sprawdziłem list, produkt i wariant, ilości oraz identyfikatory. Potwierdzam powiązanie z tym profilem Vendor, również jeśli wymaga dalszej weryfikacji.</label>
+            <div class="arc-actions"><button class="arc-button" disabled="@(!Accepted||Busy||Proposal.Warning is not null)" @onclick="Confirm">@(Busy?"Zapisuję…":Proposal.Complete?"Zatwierdź dane Vendor":"Zatwierdź powiązanie – do weryfikacji")</button></div>
+        }
+    </div>
+</section>
+@code{
+    [Parameter,EditorRequired] public string Source{get;set;}="";
+    [Parameter] public long SourceId{get;set;}
+    [Parameter] public EventCallback OnConfirmed{get;set;}
+    private VendorLinkProposal? Proposal;private bool Accepted,Busy;private string? Error;
+    protected override void OnInitialized(){try{Proposal=Links.Read(Source,SourceId);}catch(Exception ex){Error=ex.Message;}}
+    private async Task Confirm(){if(Proposal is null||Busy||!Accepted)return;Busy=true;Error=null;try{var p=Proposal;await Task.Run(()=>Links.Confirm(p));await OnConfirmed.InvokeAsync();}catch(Exception ex){Error=ex.Message;Accepted=false;}finally{Busy=false;}}
+    private string Comparison(VendorLinkLine l)
+    {
+        if(Proposal?.Direct!=true)return "Do weryfikacji – deklaracja niepewna";
+        var match=Proposal.LineMatches.SingleOrDefault(x=>x.Id==l.Id);
+        if(match is null)return "Brak pewnego dopasowania produktu / PO";
+        if(match.DeclaredQuantity is null||l.Quantity is null)return "Porównaj łącznie pozycje";
+        var delta=l.Quantity.Value-match.DeclaredQuantity.Value;
+        return delta==0?"Zgodna ilość":$"BLG − Vendor: {delta:+0.##;-0.##;0} szt. (zweryfikuj dostawy)";
+    }
+    private static string Show(string? v)=>string.IsNullOrWhiteSpace(v)?"Brak danych":v;
+}

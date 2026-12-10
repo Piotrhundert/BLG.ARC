@@ -8,9 +8,9 @@ public sealed record BlgOperationalRow(string Source,long Id,long? CaseId,long? 
     string? Date,string Tracking,string Vret,string Vendor,string Market,string PO,string Product,
     string? ExcelQuantity,string? DeclaredForLine,string? Received,string Status,bool Review,bool PossibleOverlap,
     long? CandidateCaseId,long CandidateCount,string Ean,string MaterialCode,string Note,string Condition,
-    string RawJson,string WarningsJson);
+    string RawJson,string WarningsJson,bool PendingVendor,long? PendingVendorCaseId,bool VendorConfirmed);
 public sealed record BlgOperationalPage(BlgImport? Active,IReadOnlyList<BlgImport> History,long ExcelRows,long ReceiptLines,
-    long Filtered,IReadOnlyList<BlgOperationalRow> Rows);
+    long Filtered,IReadOnlyList<BlgOperationalRow> Rows,long PendingVendorCount);
 
 public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
 {
@@ -27,38 +27,50 @@ public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
             WHERE coalesce(ConfirmedCaseId,CandidateCaseId) IS NOT NULL
         ), entries AS (
             SELECT 'Excel' AS Source,b.Id AS Id,l.ConfirmedCaseId AS CaseId,NULL AS ReceiptId,b.RowNumber AS ExcelRow,
-                b.ReturnDate AS EntryDate,b.Tracking,b.Vret,b.VendorRaw AS Vendor,b.Market,b.PurchaseOrder AS PO,b.Product,
-                b.Quantity AS ExcelQuantity,NULL AS DeclaredForLine,NULL AS Received,b.WorkStatus AS Status,
+                b.ReturnDate AS EntryDate,b.Tracking,coalesce(nullif(json_extract(vc.Evidence,'$.Vret'),''),b.Vret) AS Vret,
+                CASE WHEN vc.Id IS NULL THEN b.VendorRaw ELSE json_extract(vc.Evidence,'$.Vendor')||' ('||json_extract(vc.Evidence,'$.Market')||')' END AS Vendor,
+                coalesce(json_extract(vc.Evidence,'$.Market'),b.Market) AS Market,
+                coalesce(nullif(b.PurchaseOrder,''),json_extract(vc.Evidence,'$.LineMatches[0].PO'),'') AS PO,b.Product,
+                b.Quantity AS ExcelQuantity,NULL AS DeclaredForLine,NULL AS Received,
+                CASE WHEN pv.CandidateCaseId IS NOT NULL THEN 'Nowe dane do potwierdzenia' WHEN pv.SourceId IS NOT NULL THEN 'Do weryfikacji – niejednoznaczne dane Vendor' WHEN vc.Id IS NOT NULL THEN 'Powiązano z Vendor – do weryfikacji' ELSE b.WorkStatus END AS Status,
                 b.NeedsReview AS Review,
                 (rt.Tracking IS NOT NULL OR EXISTS(SELECT 1 FROM OperationalReceiptLinks rl WHERE rl.CaseId=coalesce(l.ConfirmedCaseId,l.CandidateCaseId))) AS PossibleOverlap,
                 l.CandidateCaseId,l.CandidateCount,'' AS Ean,'' AS MaterialCode,'' AS Note,'' AS Condition,
-                b.RawJson,b.WarningsJson,b.SearchText AS SearchText
+                b.RawJson,b.WarningsJson,b.SearchText||' '||upper(coalesce(json_extract(vc.Evidence,'$.Vret'),'')||' '||coalesce(json_extract(vc.Evidence,'$.Vendor'),'')||' '||coalesce(json_extract(vc.Evidence,'$.LineMatches[0].PO'),'')) AS SearchText,
+                pv.SourceId IS NOT NULL AS PendingVendor,pv.CandidateCaseId AS PendingVendorCaseId,vc.Id IS NOT NULL AS VendorConfirmed
             FROM BlgReturnRows b JOIN OperationalActiveBlgCandidates l ON l.BlgRowId=b.Id
             LEFT JOIN receipt_tracking rt ON rt.Tracking=upper(trim(b.Tracking))
+            LEFT JOIN OperationalPendingVendorLinks pv ON pv.Source='Excel' AND pv.SourceId=b.Id
+            LEFT JOIN OperationalVendorConfirmations vc ON vc.BlgRowId=b.Id
             UNION ALL
             SELECT 'ARC',p.Id,o.Id,w.Id,NULL,date(w.SavedUtc,'localtime'),w.Tracking,
-                CASE WHEN w.Vret<>'' THEN w.Vret ELSE coalesce(v.Vret,'') END,
-                CASE WHEN v.VendorCode IS NULL THEN '' ELSE v.VendorCode || CASE WHEN v.Market<>'' THEN ' ('||v.Market||')' ELSE '' END END,
-                coalesce(v.Market,''),p.PurchaseOrder,p.Product,NULL,CAST(p.Expected AS TEXT),CAST(p.Received AS TEXT),
-                CASE WHEN o.RegisterId IS NULL THEN 'Oczekuje na Vendor' ELSE w.SourceStatus END,
-                CASE WHEN o.RegisterId IS NULL OR p.Expected IS NULL OR p.Expected<>p.Received OR p.Condition NOT IN ('Kompletny','Nie oceniono') THEN 1 ELSE 0 END,
+                coalesce(nullif(json_extract(vc.Evidence,'$.Vret'),''),nullif(w.Vret,''),v.Vret,''),
+                CASE WHEN vc.Id IS NOT NULL THEN json_extract(vc.Evidence,'$.Vendor')||' ('||json_extract(vc.Evidence,'$.Market')||')' WHEN v.VendorCode IS NULL THEN '' ELSE v.VendorCode || CASE WHEN v.Market<>'' THEN ' ('||v.Market||')' ELSE '' END END,
+                coalesce(json_extract(vc.Evidence,'$.Market'),v.Market,''),coalesce(nullif(p.PurchaseOrder,''),(SELECT json_extract(m.value,'$.PO') FROM json_each(vc.Evidence,'$.LineMatches') m WHERE json_extract(m.value,'$.Id')=p.Id LIMIT 1),''),p.Product,NULL,coalesce(CAST(p.Expected AS TEXT),(SELECT CAST(json_extract(m.value,'$.DeclaredQuantity') AS TEXT) FROM json_each(vc.Evidence,'$.LineMatches') m WHERE json_extract(m.value,'$.Id')=p.Id LIMIT 1)),CAST(p.Received AS TEXT),
+                CASE WHEN pv.CandidateCaseId IS NOT NULL THEN 'Nowe dane do potwierdzenia' WHEN pv.SourceId IS NOT NULL THEN 'Do weryfikacji – niejednoznaczne dane Vendor'
+                     WHEN o.RegisterId IS NULL THEN 'Oczekuje na Vendor' WHEN vc.Id IS NOT NULL THEN CASE WHEN o.Stage='Verified' THEN 'Powiązano z Vendor' ELSE 'Powiązano z Vendor – do weryfikacji' END ELSE w.SourceStatus END,
+                CASE WHEN vc.Id IS NOT NULL THEN CASE WHEN o.Stage='Verified' THEN 0 ELSE 1 END WHEN o.RegisterId IS NULL OR p.Expected IS NULL OR p.Expected<>p.Received OR p.Condition NOT IN ('Kompletny','Nie oceniono') THEN 1 ELSE 0 END,
                 (et.Tracking IS NOT NULL OR ec.CaseId IS NOT NULL),
                 NULL,0,p.Ean,p.MaterialCode,w.Note,p.Condition,'[]','[]',
-                upper(w.Tracking||' '||w.Vret||' '||coalesce(v.Vret,'')||' '||coalesce(v.VendorCode,'')||' '||coalesce(v.Market,'')||' '||p.PurchaseOrder||' '||p.Product||' '||p.Ean||' '||p.MaterialCode)
+                upper(w.Tracking||' '||w.Vret||' '||coalesce(v.Vret,'')||' '||coalesce(v.VendorCode,'')||' '||coalesce(v.Market,'')||' '||p.PurchaseOrder||' '||p.Product||' '||p.Ean||' '||p.MaterialCode||' '||coalesce((SELECT json_extract(m.value,'$.PO') FROM json_each(vc.Evidence,'$.LineMatches') m WHERE json_extract(m.value,'$.Id')=p.Id LIMIT 1),'')),
+                pv.SourceId IS NOT NULL,pv.CandidateCaseId,vc.Id IS NOT NULL
             FROM WarehouseReceiptLines p JOIN WarehouseReceipts w ON w.Id=p.ReceiptId
             JOIN OperationalReceiptLinks rl ON rl.ReceiptId=w.Id JOIN OperationalCases o ON o.Id=rl.CaseId
             LEFT JOIN ReturnRegister v ON v.Id=o.RegisterId
             LEFT JOIN excel_tracking et ON et.Tracking=upper(trim(w.Tracking))
             LEFT JOIN excel_cases ec ON ec.CaseId=o.Id
+            LEFT JOIN OperationalPendingVendorLinks pv ON pv.Source='ARC' AND pv.SourceId=w.Id
+            LEFT JOIN OperationalVendorConfirmations vc ON vc.ReceiptId=w.Id
         )
         """;
     internal const string FilterSql="""
         WHERE ($source='' OR Source=$source)
           AND ($year='' OR ($year='unknown' AND EntryDate IS NULL) OR substr(EntryDate,1,4)=$year)
-          AND ($review=0 OR Review=1 OR PossibleOverlap=1 OR (CandidateCount>0 AND CaseId IS NULL))
+          AND ($pending=0 OR PendingVendorCaseId IS NOT NULL)
+          AND ($review=0 OR PendingVendor=1 OR Review=1 OR PossibleOverlap=1 OR (CandidateCount>0 AND CaseId IS NULL))
           AND ($q='' OR instr(SearchText,$q)>0)
         """;
-    public BlgOperationalPage Read(string? search,string year,bool reviewOnly,string source,int offset)
+    public BlgOperationalPage Read(string? search,string year,bool reviewOnly,string source,int offset,bool pendingOnly=false)
     {
         if(offset<0 || source is not ("" or "Excel" or "ARC"))throw new ArgumentOutOfRangeException();
         var state=database.Read();if(!state.IsReady)throw new InvalidOperationException("Baza niedostępna: "+state.Error);
@@ -70,7 +82,7 @@ public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
         using(var r=cmd.ExecuteReader())while(r.Read())history.Add(new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetInt32(4),r.GetInt32(5)));
         var active=history.FirstOrDefault();
         long receipts;using(var cmd=Command("SELECT count(*) FROM WarehouseReceiptLines;"))receipts=Convert.ToInt64(cmd.ExecuteScalar());
-        void Bind(SqliteCommand cmd){cmd.Parameters.AddWithValue("$source",source);cmd.Parameters.AddWithValue("$year",year);cmd.Parameters.AddWithValue("$review",reviewOnly?1:0);cmd.Parameters.AddWithValue("$q",(search??"").Trim().ToUpperInvariant());}
+        void Bind(SqliteCommand cmd){cmd.Parameters.AddWithValue("$pending",pendingOnly?1:0);cmd.Parameters.AddWithValue("$source",source);cmd.Parameters.AddWithValue("$year",year);cmd.Parameters.AddWithValue("$review",reviewOnly?1:0);cmd.Parameters.AddWithValue("$q",(search??"").Trim().ToUpperInvariant());}
         long count;using(var cmd=Command(ProjectionSql+" SELECT count(*) FROM entries "+FilterSql)){Bind(cmd);count=Convert.ToInt64(cmd.ExecuteScalar());}
         var rows=new List<BlgOperationalRow>();
         using(var cmd=Command(ProjectionSql+" SELECT * FROM entries "+FilterSql+" ORDER BY EntryDate DESC, Source, Id DESC LIMIT $size OFFSET $offset;"))
@@ -80,10 +92,11 @@ public sealed class BlgOperationalRegisterService(ArcDatabaseService database)
                 long? NullableLong(int i)=>r.IsDBNull(i)?null:r.GetInt64(i);
                 rows.Add(new(r.GetString(0),r.GetInt64(1),NullableLong(2),NullableLong(3),NullableLong(4),NullableText(5),
                     r.GetString(6),r.GetString(7),r.GetString(8),r.GetString(9),r.GetString(10),r.GetString(11),NullableText(12),NullableText(13),NullableText(14),
-                    r.GetString(15),r.GetInt64(16)!=0,r.GetInt64(17)!=0,NullableLong(18),r.GetInt64(19),r.GetString(20),r.GetString(21),r.GetString(22),r.GetString(23),r.GetString(24),r.GetString(25)));
+                    r.GetString(15),r.GetInt64(16)!=0,r.GetInt64(17)!=0,NullableLong(18),r.GetInt64(19),r.GetString(20),r.GetString(21),r.GetString(22),r.GetString(23),r.GetString(24),r.GetString(25),r.GetInt64(27)!=0,NullableLong(28),r.GetInt64(29)!=0));
             }
         }
-        tx.Commit();return new(active,history,active?.Rows??0,receipts,count,rows);
+        long pending;using(var cmd=Command("SELECT count(*) FROM OperationalPendingVendorLinks WHERE CandidateCaseId IS NOT NULL;"))pending=Convert.ToInt64(cmd.ExecuteScalar());
+        tx.Commit();return new(active,history,active?.Rows??0,receipts,count,rows,pending);
     }
     public static IReadOnlyDictionary<string,string> Fields(BlgOperationalRow row)
     {
