@@ -6,8 +6,20 @@
 .arc-breadcrumb span { color:#a0a9b5; margin:0 7px; }
 .arc-env { white-space:nowrap; font-size:12px; font-weight:650; color:#466478; background:#eef4f7; border-radius:6px; padding:7px 10px; }
 .arc-env-dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#468477; margin-right:4px; }
-.arc-content { width:100%; max-width:1536px; margin:0 auto; padding:30px; flex:1; }
+.arc-content { width:100%; max-width:1600px; margin:0 auto; padding:30px; flex:1; }
 .arc-footer { color:#607186; font-size:12px; padding:16px 30px; border-top:1px solid #e0e6ee; }
 #blazor-error-ui { display:none; position:fixed; bottom:0; left:0; width:100%; background:#fff2c5; padding:16px; z-index:1000; }
 #blazor-error-ui .dismiss { float:right; cursor:pointer; }
 @media (max-width:760px) { .arc-shell{flex-direction:column;} .arc-sidebar{width:100%;height:auto;position:relative;flex:auto;} .arc-header{padding:12px 16px;flex-wrap:wrap;} .arc-content{padding:20px 16px;} .arc-footer{padding:16px;} }
+
+/* UI_002.1: responsive shell; local environment, no new routes. */
+.arc-sidebar { background:var(--arc-navy); scrollbar-width:thin; }
+.arc-shell { background:var(--arc-canvas); min-height:100dvh; }
+.arc-main { min-width:0; }
+.arc-header { flex-shrink:0; }
+.arc-content { min-width:0; }
+@media (max-width:760px) {
+    .arc-sidebar { max-height:none; overflow:visible; }
+    .arc-content { padding:20px 16px; }
+}
+@media (max-width:480px) { .arc-content { padding:16px 12px; } }
