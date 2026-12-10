@@ -10,7 +10,7 @@ public sealed record RegisterSync(long Id,string SourceCheckedAt,string SavedUtc
     int Profiles,int New,int Changed,int Unchanged,IReadOnlyList<string> Issues);
 public sealed record RegisterEntry(long Id,string VendorCode,string ReturnId,string Vret,string Market,string SourceStatus,
     string QuantityStatus,string? Declared,string? Items,int TrackingCount,string WorkStatus,long WorkRevision,
-    string SourceChangedUtc,long LastSeenSyncId);
+    string SourceChangedUtc,long LastSeenSyncId,long ReceivedQuantity);
 public sealed record RegisterList(RegisterSync? LastSync,int Total,int Filtered,IReadOnlyList<RegisterEntry> Entries);
 public sealed record RegisterVersion(long Id,long SyncId,string SavedUtc);
 public sealed record RegisterEvent(string SavedUtc,string OldStatus,string NewStatus,string? Note,long Revision);
@@ -22,7 +22,7 @@ public sealed class ReturnRegisterService(ArcDatabaseService database, VendorPro
 {
     public static IReadOnlyList<string> WorkStatuses { get; } = Array.AsReadOnly(new[]{"Nowy","W obsłudze","Do wyjaśnienia","Wstrzymany","Zakończony administracyjnie"});
     private readonly object gate=new();
-    private const string Columns="Id,VendorCode,ReturnId,Vret,Market,SourceStatus,QuantityStatus,Declared,Items,TrackingCount,WorkStatus,WorkRevision,SourceChangedUtc,LastSeenSyncId";
+    private const string Columns="Id,VendorCode,ReturnId,Vret,Market,SourceStatus,QuantityStatus,Declared,Items,TrackingCount,WorkStatus,WorkRevision,SourceChangedUtc,LastSeenSyncId,(SELECT coalesce(sum(l.Received),0) FROM WarehouseReceipts w JOIN WarehouseReceiptLines l ON l.ReceiptId=w.Id WHERE w.RegisterId=ReturnRegister.Id)";
     private static string Now()=>DateTimeOffset.UtcNow.ToString("O",CultureInfo.InvariantCulture);
     private static string? Number(decimal? n)=>n?.ToString("G29",CultureInfo.InvariantCulture);
     private static string? NullableText(SqliteDataReader r,int i)=>r.IsDBNull(i)?null:r.GetString(i);
@@ -110,7 +110,7 @@ public sealed class ReturnRegisterService(ArcDatabaseService database, VendorPro
         using(var r=cmd.ExecuteReader())if(r.Read())last=new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetInt32(3),r.GetInt32(4),r.GetInt32(5),r.GetInt32(6),r.GetInt32(7),r.GetInt32(8),r.GetInt32(9),JsonSerializer.Deserialize<string[]>(r.GetString(10))??[]);
         int total,filtered;
         using(var cmd=Command(c,tx,"SELECT count(*) FROM ReturnRegister;"))total=Convert.ToInt32(cmd.ExecuteScalar());
-        const string where=" WHERE ($status='Wszystkie' OR WorkStatus=$status) AND ($q='' OR instr(SearchText,$q)>0) ";
+        const string where=" WHERE ($status='Wszystkie' OR WorkStatus=$status) AND ($q='' OR instr(SearchText,$q)>0 OR EXISTS(SELECT 1 FROM WarehouseReceipts w WHERE w.RegisterId=ReturnRegister.Id AND instr(upper(w.Tracking),$q)>0)) ";
         var q=(search??"").Trim().ToUpperInvariant();
         using(var cmd=Command(c,tx,"SELECT count(*) FROM ReturnRegister"+where,("$status",status),("$q",q)))filtered=Convert.ToInt32(cmd.ExecuteScalar());
         var rows=new List<RegisterEntry>();
@@ -118,7 +118,7 @@ public sealed class ReturnRegisterService(ArcDatabaseService database, VendorPro
         using(var r=cmd.ExecuteReader())while(r.Read())rows.Add(Entry(r));
         tx.Commit();return new(last,total,filtered,rows);
     }
-    private static RegisterEntry Entry(SqliteDataReader r)=>new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6),NullableText(r,7),NullableText(r,8),r.GetInt32(9),r.GetString(10),r.GetInt64(11),r.GetString(12),r.GetInt64(13));
+    private static RegisterEntry Entry(SqliteDataReader r)=>new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6),NullableText(r,7),NullableText(r,8),r.GetInt32(9),r.GetString(10),r.GetInt64(11),r.GetString(12),r.GetInt64(13),r.GetInt64(14));
     public RegisterDetail Detail(long id)
     {
         using var c=Open();using var tx=c.BeginTransaction(deferred:true);

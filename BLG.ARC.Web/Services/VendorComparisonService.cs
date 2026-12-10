@@ -8,11 +8,22 @@ public sealed record ComparisonBlgRow(long RowNumber,string? Date,string Trackin
     string VendorRaw,string PO,string Product,decimal? Quantity,string WorkStatus,bool Review,string Warnings);
 public sealed record ComparisonVendorItem(long ImportId,long SourceRowId,string PO,string Ean,string Product,decimal? Quantity);
 public sealed record ComparisonCandidate(string ReturnId,string Vret,string VendorCode,string Market);
+public sealed record ComparisonReceiptLine(string Ean,string Product,string MaterialCode,string PO,int Received,string Condition);
+public sealed record ComparisonReceipt(long Id,long? RegisterId,string ReturnId,string VendorCode,string Market,
+    string Vret,string Tracking,string SavedUtc,string SourceStatus,string Note,IReadOnlyList<ComparisonReceiptLine> Lines)
+{
+    public long Quantity => Lines.Sum(x=>(long)x.Received);
+}
 public sealed record ComparisonEntry(string ReturnId,string Vret,string VendorCode,string Market,string Status,
     decimal? VendorQuantity,decimal? ItemsQuantity,decimal? BlgQuantity,decimal? Difference,
     string Note,IReadOnlyList<ComparisonBlgRow> Rows,IReadOnlyList<ComparisonBlgRow> CandidateRows,
     IReadOnlyList<ComparisonCandidate> Candidates,IReadOnlyList<string> Tracking,IReadOnlyList<string> PurchaseOrders,
-    string QuantityStatus,string SourceStatus,IReadOnlyList<ComparisonVendorItem> VendorItems);
+    string QuantityStatus,string SourceStatus,IReadOnlyList<ComparisonVendorItem> VendorItems)
+{
+    public IReadOnlyList<ComparisonReceipt> Receipts { get; init; } = [];
+    public decimal? ReceivedQuantity => Receipts.Count==0?null:Receipts.Sum(x=>(decimal)x.Quantity);
+    public decimal? ReceivedDifference => VendorQuantity.HasValue&&ReceivedQuantity.HasValue?ReceivedQuantity-VendorQuantity:null;
+}
 public sealed record VendorComparisonReport(DateTimeOffset CheckedAt,long BlgImportId,string BlgFile,string BlgImportedUtc,
     int BlgTotal,int VendorProfiles,int PendingImports,int UnassignedVendorRows,int MatchedBlgRows,int CandidateBlgRows,
     int HiddenOldBlgRows,int UnmatchedBlgRows,int MissingDates,IReadOnlyList<ComparisonEntry> Entries);
@@ -22,8 +33,9 @@ public sealed record VendorComparisonReport(DateTimeOffset CheckedAt,long BlgImp
 public sealed class VendorComparisonService(ArcDatabaseService database)
 {
     public const string Equal="Zgodna ilość", New="Nowy w Vendor", Missing="Brak w danych Vendor",
-        Difference="Różnica ilości", Review="Do weryfikacji";
-    public static IReadOnlyList<string> Statuses {get;}=Array.AsReadOnly(new[]{Equal,New,Missing,Difference,Review});
+        Difference="Różnica ilości", Review="Do weryfikacji",
+        Received="Przyjęcie zgodne ilościowo", Partial="Przyjęcie częściowe", ReceiptReview="Przyjęcie do weryfikacji", Temporary="Przyjęcie bez powiązania";
+    public static IReadOnlyList<string> Statuses {get;}=Array.AsReadOnly(new[]{Equal,New,Missing,Difference,Review,Received,Partial,ReceiptReview,Temporary});
     private static readonly HashSet<string> Markets=new(StringComparer.Ordinal){"DE","FR","BE","SE","NL","PL","UK","ES","IT"};
     private static string Id(string? x)=>(x??"").Trim().ToUpperInvariant();
     private static bool IsVret(string s)=>s.StartsWith("VRET",StringComparison.Ordinal)&&s.Length>4;
@@ -45,9 +57,9 @@ public sealed class VendorComparisonService(ArcDatabaseService database)
         using var c=new SqliteConnection(builder.ToString());c.Open();using var tx=c.BeginTransaction(deferred:true);
         using(var check=c.CreateCommand())
         {check.Transaction=tx;check.CommandText="PRAGMA user_version;";if(Convert.ToInt32(check.ExecuteScalar())!=ArcSchema.Version)throw new InvalidOperationException("Nieobsługiwana wersja schematu.");}
-        long importId;string file,imported;
+        long importId=0;string file="Brak aktywnego Excela",imported="";
         using(var cmd=c.CreateCommand())
-        {cmd.Transaction=tx;cmd.CommandText="SELECT Id,FileName,ImportedUtc FROM BlgReturnImports ORDER BY Id DESC LIMIT 1;";using var r=cmd.ExecuteReader();if(!r.Read())throw new InvalidOperationException("Najpierw zaimportuj plik w Zwroty BLG (Excel).");importId=r.GetInt64(0);file=r.GetString(1);imported=r.GetString(2);}
+        {cmd.Transaction=tx;cmd.CommandText="SELECT Id,FileName,ImportedUtc FROM BlgReturnImports ORDER BY Id DESC LIMIT 1;";using var r=cmd.ExecuteReader();if(r.Read()){importId=r.GetInt64(0);file=r.GetString(1);imported=r.GetString(2);}}
         var vendor=VendorProfileService.Analyze(c,tx);
         var blg=new List<ComparisonBlgRow>();
         using(var cmd=c.CreateCommand())
@@ -58,8 +70,93 @@ public sealed class VendorComparisonService(ArcDatabaseService database)
                 """;cmd.Parameters.AddWithValue("$id",importId);using var r=cmd.ExecuteReader();
             while(r.Read())blg.Add(new(r.GetInt64(0),r.IsDBNull(1)?null:r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),Quantity(r.IsDBNull(9)?null:r.GetString(9)),r.GetString(10),r.GetInt32(11)!=0,r.GetString(12)));
         }
+        var receipts=ReadReceipts(c,tx);
         tx.Commit();
-        return Compare(vendor,blg,importId,file,imported,unmatchedDays,DateOnly.FromDateTime(DateTime.Today));
+        var report=Compare(vendor,blg,importId,file,imported,unmatchedDays,DateOnly.FromDateTime(DateTime.Today));
+        return WithReceipts(report,receipts);
+    }
+
+    // Physical receipts and Excel are independent evidence. Never add their quantities together.
+    private static IReadOnlyList<ComparisonReceipt> ReadReceipts(SqliteConnection c,SqliteTransaction tx)
+    {
+        using var cmd=c.CreateCommand();cmd.Transaction=tx;
+        cmd.CommandText="""
+            SELECT w.Id,w.RegisterId,coalesce(r.ReturnId,''),coalesce(r.VendorCode,''),coalesce(r.Market,''),
+                   w.Vret,w.Tracking,w.SavedUtc,w.SourceStatus,w.Note,
+                   l.Ean,l.Product,l.MaterialCode,l.PurchaseOrder,l.Received,l.Condition
+            FROM WarehouseReceipts w LEFT JOIN ReturnRegister r ON r.Id=w.RegisterId
+            JOIN WarehouseReceiptLines l ON l.ReceiptId=w.Id ORDER BY w.Id,l.Id;
+            """;
+        using var reader=cmd.ExecuteReader();
+        var result=new List<ComparisonReceipt>();
+        var lines=new List<ComparisonReceiptLine>();
+        ComparisonReceipt? current=null;
+        while(reader.Read())
+        {
+            var id=reader.GetInt64(0);
+            if(current?.Id!=id)
+            {
+                if(current is not null)result.Add(current with {Lines=lines.ToArray()});
+                lines=[];
+                current=new(id,reader.IsDBNull(1)?null:reader.GetInt64(1),reader.GetString(2),reader.GetString(3),reader.GetString(4),
+                    reader.GetString(5),reader.GetString(6),reader.GetString(7),reader.GetString(8),reader.GetString(9),[]);
+            }
+            lines.Add(new(reader.GetString(10),reader.GetString(11),reader.GetString(12),reader.GetString(13),reader.GetInt32(14),reader.GetString(15)));
+        }
+        if(current is not null)result.Add(current with {Lines=lines.ToArray()});
+        return result;
+    }
+
+    internal static VendorComparisonReport WithReceipts(VendorComparisonReport report,IReadOnlyList<ComparisonReceipt> receipts)
+    {
+        var groups=receipts.Where(r=>r.RegisterId.HasValue).GroupBy(r=>(Id(r.VendorCode),Id(r.ReturnId)))
+            .ToDictionary(g=>g.Key,g=>g.ToArray());
+        var used=new HashSet<long>();var entries=new List<ComparisonEntry>();
+        // If a normalized key is ambiguous, don't allocate its receipts to either profile.
+        var unique=report.Entries.Where(e=>e.ReturnId.Length>0).GroupBy(e=>(Id(e.VendorCode),Id(e.ReturnId)))
+            .Where(g=>g.Count()==1).Select(g=>g.Key).ToHashSet();
+        foreach(var e in report.Entries)
+        {
+            var key=(Id(e.VendorCode),Id(e.ReturnId));
+            if(e.ReturnId.Length==0||!unique.Contains(key)||!groups.TryGetValue(key,out var linked)) {entries.Add(e);continue;}
+            foreach(var r in linked)used.Add(r.Id);
+            var actual=linked.SelectMany(r=>r.Lines).Where(l=>l.Received>0).ToArray();
+            var quantity=actual.Sum(l=>(decimal)l.Received);
+            var notes=new List<string>{e.Note,$"Zapisano {linked.Length} przyjęć ARC, razem {quantity} szt. Nie doliczono ich do Excela."};
+            bool idsOk=linked.All(r=>Id(r.Vret)==Id(e.Vret)&&IsVret(Id(e.Vret)))&&Markets.Contains(Id(e.Market));
+            bool validItems=e.QuantityStatus=="Zgodne"&&e.VendorQuantity.HasValue&&e.VendorItems.Count>0&&
+                e.VendorItems.All(x=>Id(x.Ean).Length>0&&x.Quantity.HasValue)&&actual.All(x=>Id(x.Ean).Length>0);
+            var status=ReceiptReview;
+            if(validItems&&idsOk)
+            {
+                var expected=e.VendorItems.GroupBy(x=>Id(x.Ean)).ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Quantity!.Value));
+                var observed=actual.GroupBy(x=>Id(x.Ean)).ToDictionary(g=>g.Key,g=>g.Sum(x=>(decimal)x.Received));
+                bool fits=observed.All(k=>expected.TryGetValue(k.Key,out var q)&&k.Value<=q);
+                bool poFits=actual.Where(x=>Id(x.PO).Length>0).GroupBy(x=>(Id(x.Ean),Id(x.PO))).All(g=>
+                    g.Sum(x=>(decimal)x.Received)<=e.VendorItems.Where(x=>Id(x.Ean)==g.Key.Item1&&Id(x.PO)==g.Key.Item2).Sum(x=>x.Quantity!.Value));
+                if(fits&&poFits&&quantity<=e.VendorQuantity!.Value&&expected.Values.Sum()==e.VendorQuantity.Value)
+                    status=quantity==e.VendorQuantity.Value?Received:Partial;
+                else notes.Add("Różnica ilości lub produktów EAN/PO względem Vendor.");
+            }
+            else notes.Add("Brak pewnej deklaracji produktowej albo zmieniony identyfikator VRET.");
+            if(e.Rows.Count>0||e.CandidateRows.Count>0)
+            {status=ReceiptReview;notes.Add("Istnieją też wiersze Excel; wymagają uzgodnienia z przyjęciami ARC. Nie sumujemy źródeł.");}
+            if(linked.Any(r=>r.SourceStatus.Contains("ręcznie",StringComparison.OrdinalIgnoreCase)||r.SourceStatus.Contains("brak pewnej",StringComparison.OrdinalIgnoreCase)))
+                notes.Add("Powiązanie lub deklaracja listu niepotwierdzona w Vendor; zgodność ilości nie jest potwierdzeniem tożsamości paczki.");
+            if(actual.Any(l=>l.Condition is "Uszkodzony" or "Niekompletny" or "Inny"))
+            {status=ReceiptReview;notes.Add("Co najmniej jeden produkt ma zastrzeżenia dotyczące stanu.");}
+            entries.Add(e with {Status=status,Note=string.Join(" ",notes),Receipts=linked,Tracking=Values(e.Tracking.Concat(linked.Select(r=>r.Tracking)))});
+        }
+        // Never auto-assign a temporary receipt solely because a manual VRET or product agrees.
+        foreach(var r in receipts.Where(r=>!used.Contains(r.Id)))
+        {
+            bool temporary=!r.RegisterId.HasValue;
+            entries.Add(new ComparisonEntry(r.ReturnId,r.Vret,r.VendorCode,r.Market,temporary?Temporary:ReceiptReview,
+                null,null,null,null,temporary?"Zapisano fizyczne przyjęcie. Oczekuje na potwierdzenie powiązania z Vendor.":"Zapisane powiązanie nie ma jednoznacznego profilu w aktualnym odczycie Vendor.",
+                [],[],[],Values(new[]{r.Tracking}),Values(r.Lines.Select(x=>x.PO)),"—","—",[]) {Receipts=new[]{r}});
+        }
+        return report with {Entries=entries.OrderBy(e=>e.Status==ReceiptReview||e.Status==Temporary||e.Status==Review?0:e.Status==New?1:2)
+            .ThenBy(e=>e.Vret,StringComparer.Ordinal).ThenBy(e=>e.ReturnId,StringComparer.Ordinal).ToArray()};
     }
 
     internal static VendorComparisonReport Compare(VendorProfileReport vendor,IReadOnlyList<ComparisonBlgRow> blg,long importId,string file,string imported,int days,DateOnly today)
@@ -130,9 +227,9 @@ public sealed class VendorComparisonService(ArcDatabaseService database)
             if(rows.Any(r=>r.Review))notes.Add("Wiersze Excel mają ostrzeżenia importu; sprawdź szczegóły.");
             if(rows.Count>0&&qty is null)notes.Add("Brak poprawnej ilości w co najmniej jednym wierszu BLG.");
             if(rows.GroupBy(r=>(Id(r.Tracking),Id(r.Vret),Id(r.PO),Id(r.Product),r.Quantity)).Any(g=>g.Count()>1))notes.Add("Identyczne pozycje BLG mogą być osobnymi przyjęciami albo powtórzeniami; nie usuwano ich.");
-            if(rows.Count==0&&possible.Count==0&&x.Vrets.Length==1&&Markets.Contains(Id(p.Market))&&declared.HasValue)
+            if(importId>0&&rows.Count==0&&possible.Count==0&&x.Vrets.Length==1&&Markets.Contains(Id(p.Market))&&declared.HasValue)
             {status=New;notes.Add("Brak dopasowania w aktywnym Excelu (wszystkie lata). Nie jest to potwierdzenie dostawy.");}
-            else if(notes.Count>0)status=Review;
+            else if(notes.Count>0||importId==0)status=Review;
             else if(diff==0)status=poDiff?Review:Equal;
             else if(diff.HasValue)status=Difference;
             else status=Review;
