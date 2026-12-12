@@ -1,0 +1,18 @@
+@page "/labels"
+@using BLG.ARC.Web.Services
+@inject OperationalWorkflowService Workflow
+<PageTitle>Etykiety magazynowe | BLG.ARC</PageTitle>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">BLG.ARC / OPERACJE</div><h1>Etykiety magazynowe</h1></div></div>
+
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+<p>Etykieta 100 × 60 mm dla faktycznie odebranej pozycji. Kod Code 39 tylko dla obsługiwanych znaków i długości. Przed użyciem sprawdź czytelność na drukarce i skanerze.</p>@if(Error is not null){<p class="arc-feedback arc-feedback-error">@Error</p>}<section class="arc-panel"><div class="arc-actions"><input class="arc-input" @bind="Search" @bind:event="oninput" placeholder="List, EAN, produkt"/><button class="arc-button arc-button-outline" @onclick="Reload">Odśwież</button></div><div class="table-responsive"><table class="arc-table"><thead><tr><th>Produkt</th><th>List</th><th>EAN</th><th>Szt.</th><th></th></tr></thead><tbody>@foreach(var l in Filtered.Take(Limit)){<tr><td>@l.Product</td><td>@l.Tracking</td><td>@l.Ean</td><td>@l.Quantity</td><td><button class="arc-button arc-button-outline" @onclick="()=>Selected=l">Etykieta</button></td></tr>}</tbody></table></div>@if(Filtered.Count()>Limit){<button class="arc-button arc-button-outline" @onclick="()=>Limit+=50">Pokaż więcej</button>}</section>
+@if(Selected is not null){var code=ArcBarcode.Encode(Selected.Tracking);<ArcDetailDialog Title="Podgląd etykiety" OnClose="()=>Selected=null"><div class="arc-print-label" id="arc-label-print"><strong>BLG.ARC · Zwrot Amazon</strong><h3>@Selected.Product</h3><div>EAN: @Selected.Ean · Indeks: @Selected.Code</div><div>VRET: @Selected.Vret</div><div>Ilość: @Selected.Quantity szt. · Przyjęcie: #@Selected.ReceiptId</div><small>@Selected.ReceivedUtc</small>@if(code is { } barcode){<svg xmlns="http://www.w3.org/2000/svg" viewBox="@($"0 0 {barcode.Width} 45")" class="arc-label-barcode" role="img" aria-label="Kod Code 39"><rect width="100%" height="100%" fill="white"/>@foreach(var b in barcode.Bars){<rect x="@b.X" y="0" width="@b.Width" height="45" fill="black"/>}</svg>}<div class="arc-label-tracking">@Selected.Tracking</div></div>@if(code is null){<p class="arc-notice">Numer nie mieści się w bezpiecznym formacie Code 39 tej etykiety. Zachowano pełny tekst; brak wydruku kodu.</p>}<button class="arc-button" @onclick="Print">Drukuj etykietę</button></ArcDetailDialog>}
+
+@code {
+
+private IReadOnlyList<StockLine> Rows=[];private StockLine? Selected;private string Search="";private int Limit=50;private string? Error;
+private IEnumerable<StockLine> Filtered=>Rows.Where(x=>string.Join(" ",x.Tracking,x.Ean,x.Product,x.Vret,x.Code).Contains(Search.Trim(),StringComparison.OrdinalIgnoreCase));protected override void OnInitialized()=>Reload();private void Reload(){try{Rows=Workflow.Stock().Lines;Error=null;}catch(Exception ex){Error=ex.Message;}}
+private async Task Print(){try{await using var js=await JS.InvokeAsync<IJSObjectReference>("import","./arc-extensions.js");await js.InvokeVoidAsync("printSection","arc-label-print");}catch(Exception ex){Error=ex.Message;}}
+
+}

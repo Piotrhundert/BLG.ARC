@@ -1,0 +1,18 @@
+@page "/tasks"
+@using BLG.ARC.Web.Services
+@inject OperationalWorkflowService Workflow
+<PageTitle>Centrum powiadomień i zadań | BLG.ARC</PageTitle>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">BLG.ARC / OPERACJE</div><h1>Centrum powiadomień i zadań</h1></div></div>
+
+<p>Wspólna kolejka operacyjna obliczana z aktualnych spraw i terminów kontroli. Nie są to powiadomienia indywidualne ani wysłane e-maile; przypisanie do pracowników będzie wymagało rzeczywistego logowania.</p>@if(Error is not null){<p class="arc-feedback arc-feedback-error">@Error</p>}
+<div class="arc-kpi-grid"><div class="arc-panel arc-kpi"><span>Otwarte sprawy</span><strong>@OpenRows.Count()</strong></div><div class="arc-panel arc-kpi"><span>Kontrole przesyłek na dziś / zaległe</span><strong>@Due.Count()</strong></div><div class="arc-panel arc-kpi"><span>Gotowe do korekty</span><strong>@OpenRows.Count(x=>x.Stage=="CorrectionReady")</strong></div></div><section class="arc-panel"><div class="arc-actions"><select class="arc-input" @bind="Market"><option value="">Wszystkie rynki</option>@foreach(var m in OperationalWorkflowService.Markets){<option>@m</option>}</select><button class="arc-button arc-button-outline" @onclick="Reload">Odśwież</button></div><h2>Sprawy operacyjne</h2><div class="table-responsive"><table class="arc-table"><thead><tr><th>Sprawa / list</th><th>Rynek</th><th>Produkt</th><th>Do wykonania</th><th></th></tr></thead><tbody>@foreach(var r in OpenRows.Take(Limit)){<tr><td>@r.Vret<br/><small>@r.Tracking</small></td><td>@r.Market</td><td>@r.Products</td><td><span class="arc-pill @OperationalWorkflowService.Tone(r.Stage)">@OperationalWorkflowService.Label(r.Stage)</span></td><td><a href="@Target(r)">Otwórz</a></td></tr>}</tbody></table></div>@if(OpenRows.Count()>Limit){<button class="arc-button arc-button-outline" @onclick="()=>Limit+=50">Pokaż więcej</button>}</section>
+<section class="arc-panel arc-section"><h2>Kontrole logistyczne</h2>@foreach(var d in Due.Take(Limit)){<div class="arc-source-row"><div><strong>@d.Tracking</strong><small>@d.Market · @d.Vret · @(d.History.FirstOrDefault()?.FollowUp??"Próg wysyłki")</small></div><a href="@($"deliveries?market={d.Market}")">Kontrola →</a></div>}</section>
+
+@code {
+
+private IReadOnlyList<WorkflowRow> Rows=[];private IReadOnlyList<DeliveryRow> Delivery=[];private string Market="";private int Limit=50,Warning=7;private string? Error;
+private IEnumerable<WorkflowRow> OpenRows=>Rows.Where(x=>x.Stage is not ("CorrectionIssued" or "CandidateShadow")&&(Market==""||Market==x.Market));private IEnumerable<DeliveryRow> Due=>Delivery.Where(x=>!x.Complete&&(Market==""||Market==x.Market)&&(DateTime.TryParse(x.History.FirstOrDefault()?.FollowUp,out var f)?f.Date<=DateTime.Today:x.Age>=Warning));
+protected override void OnInitialized()=>Reload();private void Reload(){try{Rows=Workflow.Read().Rows;Delivery=Workflow.Deliveries();Warning=Workflow.DeliveryThresholds().Warning;Error=null;}catch(Exception ex){Error=ex.Message;Rows=[];Delivery=[];}}
+private static string Target(WorkflowRow r)=>r.Stage switch{"NewVendor"=>"vendor-verification","WaitingReceipt"=>"warehouse-receipts","WaitingVendor" or "ConfirmVendor"=>"blg-returns","DisputePending" or "DisputeSent"=>$"disputes?case={r.CaseId}",_=>$"softlab?case={r.CaseId}"};
+
+}

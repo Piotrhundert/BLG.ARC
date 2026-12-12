@@ -25,6 +25,8 @@ builder.Services.AddSingleton<OperationalCaseService>();
 builder.Services.AddSingleton<BlgOperationalRegisterService>();
 builder.Services.AddSingleton<OperationalVendorLinkService>();
 builder.Services.AddSingleton<OperationalWorkflowService>();
+builder.Services.AddSingleton<ArcLocalBackup>();
+builder.Services.AddSingleton<ArcPipelineHistory>();
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
 var app = builder.Build();

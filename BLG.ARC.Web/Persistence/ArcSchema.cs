@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Persistence;
 // Explicit, versioned schema. Never use EnsureDeleted/EnsureCreated on this database.
 internal static class ArcSchema
 {
-    public const int Version = 14;
+    public const int Version = 15;
 
     public const string CreateVersion1 = """
         CREATE TABLE ImportRuns (
@@ -612,5 +612,54 @@ internal static class ArcSchema
             FROM facts f CROSS JOIN context x LEFT JOIN OperationalCorrections k ON k.CaseId=f.CaseId LEFT JOIN OperationalVerifications v ON v.CaseId=f.CaseId;
 
         PRAGMA user_version=14;
+        """;
+
+    public const string UpgradeVersion14To15 = """
+        CREATE TABLE ArcDeliveryChecks (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            CaseId INTEGER NOT NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            ShipmentId TEXT NOT NULL, Tracking TEXT NOT NULL,
+            SnapshotId INTEGER NOT NULL REFERENCES RegisterSnapshots(Id) ON DELETE RESTRICT,
+            CheckedUtc TEXT NOT NULL, Status TEXT NOT NULL CHECK(Status IN ('Do kontroli','W drodze','Doręczono wg przewoźnika','Nie doręczono wg przewoźnika','Brak danych')),
+            FollowUp TEXT NULL, PodReference TEXT NOT NULL, Note TEXT NOT NULL
+        );
+        CREATE INDEX IX_ArcDeliveryChecks_Key ON ArcDeliveryChecks(CaseId,ShipmentId,Tracking,Id DESC);
+        CREATE TABLE ArcInventoryRuns (Id INTEGER PRIMARY KEY AUTOINCREMENT, SavedUtc TEXT NOT NULL, Note TEXT NOT NULL);
+        CREATE TABLE ArcInventoryLines (
+            RunId INTEGER NOT NULL REFERENCES ArcInventoryRuns(Id) ON DELETE RESTRICT,
+            LineId INTEGER NOT NULL REFERENCES WarehouseReceiptLines(Id) ON DELETE RESTRICT,
+            CaseId INTEGER NOT NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            Product TEXT NOT NULL,Ean TEXT NOT NULL,MaterialCode TEXT NOT NULL,Tracking TEXT NOT NULL,
+            Expected INTEGER NOT NULL CHECK(Expected>0), Counted INTEGER NOT NULL CHECK(Counted>=0), Note TEXT NOT NULL,
+            PRIMARY KEY(RunId,LineId), CHECK(Expected=Counted OR length(trim(Note))>0)
+        );
+        CREATE TABLE ArcFinanceEntries (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT, CaseId INTEGER NOT NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            Kind TEXT NOT NULL CHECK(Kind IN ('Source','Planned','Issued','Claim','Recovered')),
+            Currency TEXT NOT NULL CHECK(length(Currency)=3), AmountMinor INTEGER NOT NULL CHECK(AmountMinor>=0),
+            Document TEXT NOT NULL CHECK(length(trim(Document))>0), DocumentDate TEXT NOT NULL,
+            Evidence TEXT NOT NULL CHECK(length(trim(Evidence))>0), SavedUtc TEXT NOT NULL,
+            UNIQUE(CaseId,Kind,Currency,Document)
+        );
+        CREATE INDEX IX_ArcFinanceEntries_Date ON ArcFinanceEntries(DocumentDate,Kind,Currency);
+        CREATE TABLE ArcLocalPreferences (Id INTEGER PRIMARY KEY CHECK(Id=1), WarningDays INTEGER NOT NULL CHECK(WarningDays BETWEEN 1 AND 365), UrgentDays INTEGER NOT NULL CHECK(UrgentDays BETWEEN WarningDays AND 365));
+        INSERT INTO ArcLocalPreferences VALUES(1,7,14);
+        CREATE INDEX IX_ArcSearch_Tracking ON BlgReturnRows(ImportId,Tracking);
+        CREATE INDEX IX_ArcSearch_Vret ON BlgReturnRows(ImportId,Vret);
+        CREATE TABLE ArcPipelineRuns (Id INTEGER PRIMARY KEY AUTOINCREMENT, StartedUtc TEXT NOT NULL, FinishedUtc TEXT NULL, Status TEXT NOT NULL CHECK(Status IN ('Running','Completed','Failed')));
+        CREATE TABLE ArcPipelineSteps (Id INTEGER PRIMARY KEY AUTOINCREMENT, RunId INTEGER NOT NULL REFERENCES ArcPipelineRuns(Id) ON DELETE RESTRICT, RecordedUtc TEXT NOT NULL, Stage TEXT NOT NULL, Report TEXT NOT NULL, Result TEXT NOT NULL, Error INTEGER NOT NULL CHECK(Error IN (0,1)), Warning INTEGER NOT NULL CHECK(Warning IN (0,1)));
+        CREATE INDEX IX_ArcPipelineSteps_Run ON ArcPipelineSteps(RunId,Id);
+        ALTER TABLE OperationalCorrections ADD COLUMN DocumentDate TEXT NULL;
+        CREATE TABLE ArcDocumentReferences (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT, CaseId INTEGER NOT NULL REFERENCES OperationalCases(Id) ON DELETE RESTRICT,
+            Kind TEXT NOT NULL, Reference TEXT NOT NULL CHECK(length(trim(Reference))>0), Note TEXT NOT NULL, SavedUtc TEXT NOT NULL,
+            UNIQUE(CaseId,Kind,Reference)
+        );
+        CREATE TABLE ArcDisputeFollowups (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT, DisputeId INTEGER NOT NULL REFERENCES OperationalDisputes(Id) ON DELETE RESTRICT,
+            RecordedUtc TEXT NOT NULL, Kind TEXT NOT NULL, FollowUp TEXT NULL, Response TEXT NOT NULL, Outcome TEXT NOT NULL, Evidence TEXT NOT NULL
+        );
+        CREATE INDEX IX_ArcDisputeFollowups_D ON ArcDisputeFollowups(DisputeId,Id DESC);
+        PRAGMA user_version=15;
         """;
 }

@@ -23,3 +23,5 @@
     .arc-content { padding:20px 16px; }
 }
 @media (max-width:480px) { .arc-content { padding:16px 12px; } }
+
+.arc-header{position:sticky;top:0;z-index:20;background:#fff;box-shadow:0 2px 6px #142c4308}.arc-header-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.arc-header-link{display:inline-flex;align-items:center;gap:6px;color:#176d70;font-size:13px;font-weight:650;text-decoration:none}.arc-header-link:hover{text-decoration:underline}

@@ -1,0 +1,16 @@
+@page "/global-search"
+@using BLG.ARC.Web.Services
+@inject OperationalWorkflowService Workflow
+<PageTitle>Globalna wyszukiwarka | BLG.ARC</PageTitle>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">BLG.ARC / OPERACJE</div><h1>Globalna wyszukiwarka</h1></div></div>
+
+<section class="arc-panel"><p>Szukaj VRET, Return ID, trackingu, PO, EAN, produktu, faktury, korekty i DISPUTE. Zachowane zera wiodące.</p><form @onsubmit="Find" @onsubmit:preventDefault><div class="arc-actions"><input class="arc-input" autocomplete="off" maxlength="250" @bind="Search" @bind:event="oninput" placeholder="Wyszukaj w BLG.ARC"/><button type="submit" class="arc-button">Szukaj</button></div></form>@if(Error is not null){<p class="arc-feedback arc-feedback-error">@Error</p>}@if(Searched){<p class="arc-help">Strona @(Offset/50+1) · wyniki dla „@Applied”</p><div class="table-responsive"><table class="arc-table"><thead><tr><th>Źródło</th><th>ID</th><th>Rynek</th><th>Wynik</th><th></th></tr></thead><tbody>@foreach(var r in Results.Take(50)){<tr><td>@r.Source</td><td>@r.Key</td><td>@r.Market</td><td>@r.Text</td><td><a href="@r.Target">Otwórz moduł</a></td></tr>}</tbody></table></div>@if(Results.Count==0){<p class="arc-empty">Brak wyników.</p>}<div class="arc-actions"><button class="arc-button arc-button-outline" disabled="@(Offset==0)" @onclick="()=>Move(-50)">Poprzednia</button><button class="arc-button arc-button-outline" disabled="@(Results.Count<=50)" @onclick="()=>Move(50)">Następna</button></div>}</section>
+
+@code {
+
+[SupplyParameterFromQuery(Name="q")] public string? Q{get;set;}
+private string Search="",Applied="";private bool Searched;private int Offset;private string? Error;private IReadOnlyList<SearchHit> Results=[];
+protected override void OnParametersSet(){if(!string.IsNullOrWhiteSpace(Q)){Search=Q;Find();}}
+private void Find(){Applied=Search;Offset=0;Read();}private void Move(int n){Offset=Math.Max(0,Offset+n);Read();}private void Read(){try{Results=Workflow.GlobalSearch(Applied,Offset);Error=null;Searched=true;}catch(Exception ex){Results=[];Error=ex.Message;Searched=false;}}
+
+}

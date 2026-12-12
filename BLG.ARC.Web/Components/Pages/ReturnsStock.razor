@@ -1,0 +1,28 @@
+@page "/returns-stock"
+@using BLG.ARC.Web.Services
+@inject OperationalWorkflowService Workflow
+<PageTitle>Stan magazynu zwrotów | BLG.ARC</PageTitle>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">BLG.ARC / OPERACJE</div><h1>Stan magazynu zwrotów</h1></div></div>
+
+<p>Wyłącznie dodatnie, fizyczne przyjęcia ARC. Nie doliczamy deklaracji Vendor, Excela ani zwrotów pieniężnych za niedostarczony towar.</p>
+@if(Error is not null){<p class="arc-feedback arc-feedback-error">@Error</p>}
+@if(Data is not null){
+<div class="arc-kpi-grid arc-section"><a class="arc-panel arc-kpi arc-stat-link" href="returns-stock"><span>Stan według przyjęć (w tym do uzgodnienia)</span><strong>@Scoped.Sum(x=>x.Quantity)</strong></a><button class="arc-panel arc-kpi arc-stat-link" @onclick='()=>Bucket="Powyżej 30 dni"'><span>Zalega ponad 30 dni</span><strong>@Scoped.Where(x=>x.Age>30).Sum(x=>x.Quantity)</strong></button><button class="arc-panel arc-kpi arc-stat-link" @onclick="()=>ReviewOnly=!ReviewOnly"><span>Do uzgodnienia po korekcie</span><strong>@Scoped.Where(x=>x.NeedsReview).Sum(x=>x.Quantity)</strong></button><div class="arc-panel arc-kpi"><span>Skorygowane sztuki (wszystkie rynki, potwierdzone)</span><strong>@Data.CorrectedUnits</strong></div></div>
+<section class="arc-panel"><h2>Wiek fizycznego zapasu</h2>@foreach(var b in Buckets){var n=Scoped.Where(x=>x.Bucket==b).Sum(x=>x.Quantity);<div class="arc-age-row"><button class="arc-button arc-button-outline" @onclick="()=>Bucket=b">@b</button><progress value="@n" max="@Math.Max(1L,Scoped.Sum(x=>x.Quantity))"></progress><strong>@n szt.</strong></div>}</section>
+<section class="arc-panel arc-section"><h2>Wykaz produktów na magazynie zwrotów</h2><div class="arc-actions"><input class="arc-input" @bind="Search" @bind:event="oninput" placeholder="Produkt, EAN, indeks, tracking, VRET"/><select class="arc-input" @bind="Market"><option value="">Wszystkie rynki</option>@foreach(var m in OperationalWorkflowService.Markets){<option>@m</option>}<option value="unknown">Nieustalony</option></select><select class="arc-input" @bind="Bucket"><option value="">Każdy wiek</option><option>Powyżej 30 dni</option>@foreach(var b in Buckets){<option>@b</option>}</select><label><input type="checkbox" @bind="ReviewOnly"/> Po korekcie – do uzgodnienia</label><button class="arc-button arc-button-outline" @onclick="Reload">Odśwież</button></div>
+<p>@Filtered.Count() pozycji · @Filtered.Sum(x=>x.Quantity) szt.</p><div class="table-responsive"><table class="arc-table"><thead><tr><th>Produkt / indeks / EAN</th><th>List / VRET</th><th>Rynek</th><th>Odebrano</th><th>Wiek</th><th>Szt.</th><th>Przyczyna oczekiwania</th><th></th></tr></thead><tbody>@foreach(var l in Filtered.Take(Limit)){<tr><td><strong>@l.Product</strong><br/><small>@l.Code · @l.Ean</small></td><td>@l.Tracking<br/><small>@l.Vret</small></td><td>@l.Market</td><td>@l.ReceivedUtc</td><td>@l.Bucket</td><td>@l.Quantity</td><td><span class="arc-pill @OperationalWorkflowService.Tone(l.Stage)">@(l.NeedsReview?"Do uzgodnienia po korekcie":OperationalWorkflowService.Label(l.Stage))</span></td><td><a href="@($"softlab?case={l.CaseId}")">Sprawa</a></td></tr>}</tbody></table></div>@if(!Filtered.Any()){<p class="arc-empty">Brak pozycji dla filtra.</p>}@if(Filtered.Count()>Limit){<button class="arc-button arc-button-outline" @onclick="()=>Limit+=50">Pokaż więcej</button>}
+<p class="arc-help">Po pełnej zarejestrowanej korekcie odliczamy tylko pozycje zgodne z zapisaną migawką. Późniejsze dostawy oraz niepewne historyczne rozliczenia pozostają widoczne. Inwentaryzacja nie zmienia tego stanu.</p></section>
+}
+
+@code {
+
+[SupplyParameterFromQuery(Name="market")] public string? QueryMarket{get;set;}
+[SupplyParameterFromQuery(Name="age")] public string? QueryAge{get;set;}
+private StockRead? Data;private string? Error;private string Search="",Market="",Bucket="";private bool ReviewOnly;private int Limit=50;
+private static readonly string[] Buckets=["0–7 dni","8–14 dni","15–30 dni","31–60 dni","Powyżej 60 dni","Brak potwierdzonej daty"];
+private IEnumerable<StockLine> Scoped=>(Data?.Lines??[]).Where(x=>Market==""||x.Market==Market||(Market=="unknown"&&!OperationalWorkflowService.Markets.Contains(x.Market)));
+private IEnumerable<StockLine> Filtered=>Scoped.Where(x=>(!ReviewOnly||x.NeedsReview)&&(Bucket==""||x.Bucket==Bucket||Bucket=="Powyżej 30 dni"&&x.Age>30)&&string.Join(" ",x.Product,x.Code,x.Ean,x.Tracking,x.Vret).Contains(Search.Trim(),StringComparison.OrdinalIgnoreCase));
+protected override void OnParametersSet(){Market=QueryMarket??"";Bucket=QueryAge=="30"?"Powyżej 30 dni":"";Reload();}
+private void Reload(){try{Data=Workflow.Stock();Error=null;}catch(Exception ex){Data=null;Error=ex.Message;}}
+
+}

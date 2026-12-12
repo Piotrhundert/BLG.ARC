@@ -1,0 +1,19 @@
+@page "/inventory"
+@using BLG.ARC.Web.Services
+@inject OperationalWorkflowService Workflow
+<PageTitle>Inwentaryzacja | BLG.ARC</PageTitle>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">BLG.ARC / OPERACJE</div><h1>Inwentaryzacja</h1></div></div>
+
+<p class="arc-notice">Inwentaryzacja zapisuje migawkę i faktyczne liczenie. Nie koryguje automatycznie stanu magazynowego.</p>@if(Error is not null){<p class="arc-feedback arc-feedback-error">@Error</p>}@if(Message is not null){<p class="arc-feedback arc-feedback-success">@Message</p>}
+<section class="arc-panel"><div class="arc-actions"><button class="arc-button" disabled="@(Data is not null)" @onclick="Start">Rozpocznij inwentaryzację</button>@if(Data is not null){<button class="arc-button arc-button-outline" @onclick="Cancel">Odrzuć roboczą migawkę</button>}</div>@if(Data is not null){<p>@Draft.Count(x=>x.Counted.HasValue) / @Draft.Count pozycji policzonych · @Draft.Count(x=>x.Counted.HasValue&&x.Counted!=x.Line.Quantity) różnic</p><div class="table-responsive"><table class="arc-table"><thead><tr><th>Produkt / EAN</th><th>List</th><th>Stan</th><th>Policzono</th><th>Różnica</th><th>Uzasadnienie</th></tr></thead><tbody>@foreach(var d in Draft.Skip(Offset).Take(50)){<tr><td>@d.Line.Product<br/><small>@d.Line.Ean · @d.Line.Code</small></td><td>@d.Line.Tracking</td><td>@d.Line.Quantity</td><td><input aria-label="Policzono" type="number" class="arc-input arc-count-input" min="0" max="1000000" @bind="d.Counted"/></td><td>@(d.Counted.HasValue?(d.Counted-d.Line.Quantity).ToString():"—")</td><td><input class="arc-input" aria-label="Uzasadnienie" maxlength="2000" @bind="d.Note"/></td></tr>}</tbody></table></div><div class="arc-actions"><button class="arc-button arc-button-outline" disabled="@(Offset==0)" @onclick="()=>Offset-=50">Poprzednia</button><span>Strona @(Offset/50+1)</span><button class="arc-button arc-button-outline" disabled="@(Offset+50>=Draft.Count)" @onclick="()=>Offset+=50">Następna</button></div><label class="arc-field-label">Uwagi do inwentaryzacji</label><textarea class="arc-input" maxlength="2000" @bind="Note"/><button class="arc-button arc-section" disabled="@(Draft.Count==0||Draft.Any(x=>!x.Counted.HasValue||x.Counted<0||(x.Counted!=x.Line.Quantity&&string.IsNullOrWhiteSpace(x.Note))))" @onclick="Save">Zapisz wynik kontroli</button>}</section>
+<section class="arc-panel arc-section"><h2>Historia inwentaryzacji</h2><div class="table-responsive"><table class="arc-table"><thead><tr><th>ID</th><th>Data</th><th>Pozycje</th><th>Rozbieżności</th><th>Uwagi</th></tr></thead><tbody>@foreach(var h in History){<tr><td>@h.Id</td><td>@h.Date</td><td>@h.Lines</td><td>@h.Differences</td><td>@h.Note</td></tr>}</tbody></table></div></section>
+
+@code {
+
+private sealed class DraftLine(StockLine line){public StockLine Line{get;}=line;public long? Counted{get;set;}public string Note{get;set;}="";}
+private StockRead? Data;private List<DraftLine> Draft=[];private IReadOnlyList<InventoryHistory> History=[];private string Note="";private string? Error,Message;private int Offset;
+protected override void OnInitialized()=>Reload();private void Reload(){try{History=Workflow.InventoryHistory();}catch(Exception ex){Error=ex.Message;}}
+private void Start(){try{Data=Workflow.Stock();Draft=Data.Lines.Select(x=>new DraftLine(x)).ToList();Offset=0;Note="";Error=Message=null;}catch(Exception ex){Error=ex.Message;}}
+private void Cancel(){Data=null;Draft=[];Offset=0;}private void Save(){if(Data is null)return;try{Workflow.SaveInventory(Data.Token,Draft.Select(x=>new InventoryCount(x.Line.Id,x.Counted,x.Note)).ToArray(),Note);Cancel();Message="Zapisano migawkę, stan magazynu nie został zmieniony.";Reload();}catch(Exception ex){Error=ex.Message;}}
+
+}

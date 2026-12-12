@@ -3,7 +3,7 @@ namespace BLG.ARC.Web.Services;
 public sealed record PipelineStep(string Stage,string Report,string Result,bool Error,bool Warning);
 public sealed record PipelineResult(IReadOnlyList<PipelineStep> Steps,RegisterSync? Sync,bool Failed);
 public sealed class VendorImportPipeline(ImportFolderService folders,VendorReportImporter importer,
-    DataNormalizationService normalizer,BusinessDeduplicationService dedup,ReturnRegisterService register,ArcDatabaseService database)
+    DataNormalizationService normalizer,BusinessDeduplicationService dedup,ReturnRegisterService register,ArcDatabaseService database,ArcPipelineHistory history)
 {
     private readonly SemaphoreSlim gate=new(1,1);
     private static readonly string[] Types=["Return_Summary","Return_Items","ShipmentsSummary"];
@@ -22,11 +22,12 @@ public sealed class VendorImportPipeline(ImportFolderService folders,VendorRepor
     public async Task<PipelineResult> RunAsync(Func<PipelineStep,Task> progress)
     {
         if(!await gate.WaitAsync(0))throw new InvalidOperationException("Import zbiorczy już trwa.");
-        var steps=new List<PipelineStep>();bool failed=false;
+        var steps=new List<PipelineStep>();bool failed=false,completed=false;long runId=0;
         async Task Add(string stage,string report,string result,bool error=false,bool warning=false)
-        {var step=new PipelineStep(stage,report,result,error,warning);steps.Add(step);failed|=error;try{await progress(step);}catch{ /* UI may be disconnected; keep committed work. */ }}
+        {var step=new PipelineStep(stage,report,result,error,warning);steps.Add(step);failed|=error;history.Record(runId,step);try{await progress(step);}catch{ /* UI may be disconnected; keep committed work. */ }}
         try
         {
+            runId=history.Start();
             var snapshot=folders.Read();
             foreach(var type in Types)
             {
@@ -64,9 +65,10 @@ public sealed class VendorImportPipeline(ImportFolderService folders,VendorRepor
             {
                 var sync=await Task.Run(register.Synchronize);
                 await Add("Ewidencja","Vendor",$"Nowe: {sync.New}; zmienione: {sync.Changed}; bez zmian: {sync.Unchanged}; oczekujące importy: {sync.Pending}; nieprzypisane wiersze: {sync.Unassigned}.",false,sync.Pending>0||sync.Unassigned>0||sync.Profiles==0);
+                completed=true;
                 return new(steps,sync,false);
             }catch(Exception ex){await Add("Ewidencja","Vendor",ex.Message,true);return new(steps,null,true);}
         }
-        finally{gate.Release();}
+        finally{try{if(runId!=0)history.Finish(runId,completed&&!failed);}finally{gate.Release();}}
     }
 }

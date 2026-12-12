@@ -1,0 +1,14 @@
+@page "/audit"
+@using BLG.ARC.Web.Services
+@inject OperationalWorkflowService Workflow
+<PageTitle>Historia operacji | BLG.ARC</PageTitle>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">BLG.ARC / OPERACJE</div><h1>Historia operacji</h1></div></div>
+
+<section class="arc-panel"><p>Istniejące trwałe zdarzenia ARC, statusy pracy, importy, inwentaryzacja i dokumenty finansowe. Historycznych autorów nie można ustalić – aplikacja nadal działa lokalnie bez logowania.</p><div class="arc-actions"><input class="arc-input" @bind="Search" placeholder="Typ zdarzenia, ID sprawy, opis"/><button class="arc-button" @onclick="Find">Szukaj</button></div>@if(Error is not null){<p class="arc-feedback arc-feedback-error">@Error</p>}<div class="table-responsive"><table class="arc-table"><thead><tr><th>Data</th><th>Źródło</th><th>ID</th><th>Typ</th><th>Zmiana</th><th></th></tr></thead><tbody>@foreach(var r in Rows.Take(50)){<tr><td>@r.Date</td><td>@r.Source</td><td>@r.Id / @r.CaseOrRegister</td><td>@r.Type</td><td>@r.Before → @r.After</td><td><button class="arc-button arc-button-outline" @onclick="()=>Detail=r">Szczegóły</button></td></tr>}</tbody></table></div><div class="arc-actions"><button class="arc-button arc-button-outline" disabled="@(Offset==0)" @onclick="()=>Move(-50)">Poprzednia</button><button class="arc-button arc-button-outline" disabled="@(Rows.Count<=50)" @onclick="()=>Move(50)">Następna</button></div></section>
+@if(Detail is not null){<ArcDetailDialog Title="Szczegóły zdarzenia" OnClose="()=>Detail=null"><p>@Detail.Date · @Detail.Type · @Detail.Source</p><p>Autor: nieustalony (tryb lokalny)</p><p>@Detail.Before → @Detail.After</p><pre class="arc-audit-detail">@Detail.Detail</pre></ArcDetailDialog>}
+
+@code {
+
+private string Search="",Applied="";private int Offset;private IReadOnlyList<AuditRow> Rows=[];private AuditRow? Detail;private string? Error;protected override void OnInitialized()=>Find();private void Find(){Applied=Search;Offset=0;Read();}private void Move(int d){Offset=Math.Max(0,Offset+d);Read();}private void Read(){try{Rows=Workflow.Audit(Applied,Offset);Error=null;}catch(Exception ex){Rows=[];Error=ex.Message;}}
+
+}

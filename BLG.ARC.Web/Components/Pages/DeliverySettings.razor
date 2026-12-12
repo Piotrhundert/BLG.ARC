@@ -1,0 +1,13 @@
+@page "/arc-delivery-settings"
+@using BLG.ARC.Web.Services
+@inject OperationalWorkflowService Workflow
+<PageTitle>Ustawienia terminów kontroli | BLG.ARC</PageTitle>
+<div class="arc-page-heading"><div><div class="arc-eyebrow">BLG.ARC / OPERACJE</div><h1>Ustawienia terminów kontroli</h1></div></div>
+
+<section class="arc-panel"><p>Progi liczymy od rzeczywistej daty wysyłki w ShipmentsSummary, nie od daty importu.</p><label class="arc-field-label">Próg ostrzegawczy (dni)</label><input type="number" class="arc-input" @bind="Warning" min="1" max="365"/><label class="arc-field-label">Próg pilny (dni)</label><input type="number" class="arc-input" @bind="Urgent" min="1" max="365"/><div class="arc-actions arc-section"><button class="arc-button" @onclick="Save">Zapisz</button><a href="arc-settings">Pozostałe ustawienia</a></div>@if(Message is not null){<p class="arc-feedback">@Message</p>}</section>
+
+@code {
+
+private int Warning=7,Urgent=14;private string? Message;protected override void OnInitialized(){try{(Warning,Urgent)=Workflow.DeliveryThresholds();}catch(Exception ex){Message=ex.Message;}}private void Save(){try{Workflow.SaveDeliveryThresholds(Warning,Urgent);Message="Zapisano progi.";}catch(Exception ex){Message=ex.Message;}}
+
+}

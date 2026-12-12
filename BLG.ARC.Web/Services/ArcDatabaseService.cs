@@ -242,6 +242,23 @@ public sealed class ArcDatabaseService(IWebHostEnvironment environment, ILogger<
                     }
                     migration.Commit();
                 }
+                if (version == 14)
+                {
+                    // Consistent SQLite copy before migration, outside the project tree.
+                    ValidateStorageDirectory(ArcLocalBackup.DirectoryPath);
+                    ArcLocalBackup.CreateFrom(connection, "before-v15");
+                    using var migration = connection.BeginTransaction();
+                    version = ReadVersion(connection, migration);
+                    if (version == 14)
+                    {
+                        using var upgrade = connection.CreateCommand();
+                        upgrade.Transaction = migration;
+                        upgrade.CommandText = ArcSchema.UpgradeVersion14To15;
+                        upgrade.ExecuteNonQuery();
+                        version = ReadVersion(connection, migration);
+                    }
+                    migration.Commit();
+                }
                 if (version != ArcSchema.Version)
                     throw new InvalidOperationException($"Nieobsługiwana wersja schematu: {version}. Oczekiwano {ArcSchema.Version}. Nie zmieniono danych.");
 

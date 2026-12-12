@@ -19,9 +19,11 @@
 </section>}
 <section class="arc-panel arc-section"><h2>Pozostałe źródła</h2><p>Kartotekę i Excel BLG aktualizujesz osobno, wybierając właściwą wersję pliku.</p><div class="arc-actions"><a class="arc-button arc-button-outline" href="material-catalog">Kartoteka materiałowa</a><a class="arc-button arc-button-outline" href="blg-returns">Zwroty BLG (Excel)</a></div></section>
 <section class="arc-panel arc-section"><details><summary>Diagnostyka i historia</summary><div class="arc-actions" style="margin-top:12px"><a href="data-normalization">Normalizacja</a><a href="business-deduplication">Deduplikacja</a><a href="quantity-control">Kontrola ilości</a><a href="vendor-profiles">Profile Vendor</a><a href="database-explorer">Baza danych</a></div></details></section>
+<ImportCoverage Revision="@CoverageRevision"/>
 @code {
+    private int CoverageRevision;
     private ImportFolderSnapshot? Snapshot;private bool Busy;private string? Error;private PipelineResult? Result;private readonly List<PipelineStep> Steps=[];
     protected override void OnInitialized()=>Refresh();
     private void Refresh(){Error=null;try{Snapshot=Folders.Read();}catch(Exception ex){Error=ex.Message;}}
-    private async Task Run(){if(Busy)return;Busy=true;Error=null;Result=null;Steps.Clear();try{Result=await Pipeline.RunAsync(step=>InvokeAsync(()=>{Steps.Add(step);StateHasChanged();}));Snapshot=Folders.Read();}catch(Exception ex){Error=ex.Message;}finally{Busy=false;}}
+    private async Task Run(){if(Busy)return;Busy=true;Error=null;Result=null;Steps.Clear();try{Result=await Pipeline.RunAsync(step=>InvokeAsync(()=>{Steps.Add(step);StateHasChanged();}));Snapshot=Folders.Read();}catch(Exception ex){Error=ex.Message;}finally{Busy=false;CoverageRevision++;}}
 }

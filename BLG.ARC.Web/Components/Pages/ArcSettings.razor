@@ -24,6 +24,7 @@
     <div class="arc-actions"><button class="arc-button" type="button" @onclick="Save">Zapisz lokalizacje</button><button class="arc-button arc-button-outline" type="button" @onclick="RestoreDefaults">Wstaw domyślne</button><button class="arc-button arc-button-outline" type="button" @onclick="Cancel">Anuluj oczekujące zmiany</button></div>
 </section>
 <DatabasePanel />
+<section class="arc-panel arc-section"><h2>Terminy kontroli przesyłek</h2><a class="arc-button arc-button-outline" href="arc-delivery-settings">Konfiguruj progi</a></section>
 @code {
     private string Items="",Summary="",Shipments="",Db="",Catalog="",Blg="";
     private string? Error,Message;
